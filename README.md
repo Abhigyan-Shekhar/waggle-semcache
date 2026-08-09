@@ -1,0 +1,153 @@
+# SemCache
+
+Local semantic caching for LLMs, RAG pipelines, and AI agents.
+
+Reuse expensive AI computations when requests are semantically equivalent—without Redis, a vector database, an API key, or a cloud service.
+
+- Local-first and SQLite-backed
+- Exact and semantic matching
+- Context-aware validation, TTLs, metadata, and invalidation
+- Sync and async APIs with duplicate-work coalescing
+- Inspectable match decisions
+- No telemetry
+
+## Quick start
+
+```bash
+pip install semcache
+```
+
+```python
+from semcache import SemanticCache
+
+cache = SemanticCache("./cache.db")
+answer = cache.get_or_compute(
+    key="Explain gradient descent",
+    compute=lambda: expensive_llm_call(),
+    namespace="education",
+)
+```
+
+The first semantic operation lazily downloads the default `all-MiniLM-L6-v2` model. It then runs locally on CPU. Pass any object implementing `model_id` and `embed(list[str])` as `embedding_provider` to use another local model.
+
+The bundled default is pinned to MiniLM revision `1110a243fdf4706b3f48f1d95db1a4f5529b4d41` so persisted vectors have reproducible identity. Custom unpinned models are explicitly stored with an `@unversioned` identity.
+
+## Safe semantic reuse
+
+Nearest does not mean reusable. SemCache first tries a normalized exact lookup, then embeds on an exact miss. Semantic candidates must pass every configured gate:
+
+1. same namespace and embedding model;
+2. similarity threshold;
+3. unexpired and not invalidated;
+4. matching context fingerprint;
+5. matching metadata filter; and
+6. the optional verifier.
+
+```python
+result = cache.get(
+    "Summarize this document",
+    namespace="docs",
+    context={"document_version": "v13", "model": "my-model"},
+    metadata_filter={"tenant": "acme", "language": "en"},
+    debug=True,
+)
+
+print(result.hit, result.match_type, result.similarity)
+for candidate in result.candidates:
+    print(candidate.similarity, candidate.accepted, candidate.reason)
+```
+
+Context is canonicalized and SHA-256 fingerprinted; raw context is not stored. Configure `context_fields` or `ignore_context_fields` on `SemanticCache` to define compatibility. A missing context and a supplied context are intentionally different.
+
+## API
+
+```python
+cache.set(key, value, namespace="support", ttl=3600, context={...}, metadata={...})
+result = cache.get(key, namespace="support", threshold=0.94)
+value = cache.get_or_compute(key, compute=callable, namespace="support")
+
+cache.invalidate(entry_id=result.entry_id)
+cache.invalidate(key=key, namespace="support")
+cache.invalidate_where({"document_version": "v1"}, namespace="support")
+cache.clear(namespace="support")
+cache.clear_expired()
+cache.stats()
+```
+
+`get()` always returns a `CacheResult`. `get_or_compute()` returns the cached/computed value by default; use `return_result=True` for provenance. Values and metadata must be JSON serializable. SemCache never uses pickle.
+
+### Decorators
+
+```python
+@cache.semantic(
+    namespace="support",
+    ttl=3600,
+    threshold=0.85,
+    key=lambda question, user_id: question,
+    context=lambda question, user_id: {"user_id": user_id},
+)
+def answer(question: str, user_id: str) -> str:
+    return call_llm(question)
+```
+
+Use `@cache.exact(...)` when only identical normalized inputs may share results. Both decorators support async functions.
+
+### Async
+
+```python
+answer = await cache.aget_or_compute(
+    key=query,
+    compute=lambda: ask_llm(query),
+    namespace="support",
+)
+```
+
+Blocking SQLite and embedding work runs off the event loop. The awaited computation itself stays async. Concurrent identical misses are coalesced per process without holding a global lock during the slow call.
+
+## Exact embedding cache vs semantic response cache
+
+An embedding computation cache maps an exact text to its previous vector. A semantic response cache maps a sufficiently equivalent request to a previous computation. For an embedding cache, use `semantic=False` or `@cache.exact`; never semantically reuse an embedding for different text.
+
+## CLI
+
+```bash
+semcache -d ./cache.db stats
+semcache -d ./cache.db namespaces
+semcache -d ./cache.db inspect "How does binary search work?" --namespace docs
+semcache -d ./cache.db clear --namespace support
+semcache -d ./cache.db clear-expired
+semcache -d ./cache.db rebuild-index
+semcache -d ./cache.db doctor
+semcache -d ./cache.db benchmark-thresholds benchmarks/paraphrases.json
+```
+
+## Storage, privacy, and recovery
+
+The configured SQLite file contains keys, JSON values, metadata, fingerprints, timestamps, and float32 vectors. WAL mode supports concurrent readers and safe transactions. No data or telemetry leaves the machine, and secrets should be represented by fingerprints or version identifiers—not stored as metadata.
+
+SQLite is the source of truth. The dependency-free cosine index is rebuilt from stored vectors and can later be replaced behind the same boundary by an approximate index. `doctor` runs database integrity and vector compatibility checks.
+
+## Benchmarks
+
+```bash
+python benchmarks/benchmark.py --entries 1000
+python benchmarks/thresholds.py benchmarks/paraphrases.json
+```
+
+The scripts report measurements from the current machine. This README intentionally contains no invented performance numbers. See [benchmark methodology](docs/benchmarks.md) and the [first measured local report](benchmarks/results-2026-08-09.md).
+
+The version 0.1 default threshold is `0.85`. It is a conservative baseline selected from the repository's labeled MiniLM evaluation, not a universal optimum. Run `benchmark-thresholds` on your own workload before production use; context fingerprints and metadata remain mandatory for dynamic or operationally sensitive results.
+
+## Development
+
+```bash
+python -m pip install -e '.[dev]'
+pytest
+ruff check .
+```
+
+See [architecture](docs/architecture.md) and [migrations](docs/migrations.md). Inspired by lessons learned while building Waggle, a local-first persistent memory system for AI agents. SemCache is standalone, has no Waggle runtime dependency, and contains no copied knowledge-graph architecture or source code.
+
+## License
+
+Apache-2.0.

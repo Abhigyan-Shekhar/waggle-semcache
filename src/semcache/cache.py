@@ -1,0 +1,384 @@
+from __future__ import annotations
+
+import asyncio
+import inspect
+import threading
+import time
+import uuid
+from collections.abc import Awaitable, Callable, Iterable, Mapping
+from datetime import UTC, datetime, timedelta
+from functools import wraps
+from pathlib import Path
+from typing import Any, TypeVar, cast
+
+from .embeddings import DEFAULT_MODEL_NAME, DEFAULT_MODEL_REVISION, EmbeddingProvider, LocalEmbeddingProvider
+from .fingerprint import context_fingerprint, normalize_key
+from .index import LocalVectorIndex
+from .models import CacheEntry, CacheResult, CandidateExplanation
+from .storage import SCHEMA_VERSION, SQLiteStorage
+from .verifier import CacheVerifier, DeterministicVerifier
+
+T = TypeVar("T")
+
+
+class SemanticCache:
+    def __init__(
+        self,
+        path: str | Path,
+        *,
+        similarity_threshold: float = 0.85,
+        top_k: int = 5,
+        embedding_provider: EmbeddingProvider | None = None,
+        embedding_model: str = DEFAULT_MODEL_NAME,
+        embedding_revision: str | None = DEFAULT_MODEL_REVISION,
+        default_ttl: float | None = None,
+        context_fields: Iterable[str] | None = None,
+        ignore_context_fields: Iterable[str] = (),
+        verifier: CacheVerifier | None = None,
+    ) -> None:
+        if not 0.0 <= similarity_threshold <= 1.0:
+            raise ValueError("similarity_threshold must be between 0 and 1.")
+        if top_k < 1:
+            raise ValueError("top_k must be at least 1.")
+        if default_ttl is not None and default_ttl < 0:
+            raise ValueError("default_ttl must be non-negative or None.")
+        self.storage = SQLiteStorage(path)
+        self.embedding_provider = embedding_provider or LocalEmbeddingProvider(
+            embedding_model, revision=embedding_revision
+        )
+        self.index = LocalVectorIndex()
+        self.similarity_threshold = similarity_threshold
+        self.top_k = top_k
+        self.default_ttl = default_ttl
+        self.context_fields = tuple(context_fields) if context_fields is not None else None
+        self.ignore_context_fields = tuple(ignore_context_fields)
+        self.verifier = verifier or DeterministicVerifier()
+        self._locks_guard = threading.Lock()
+        self._key_locks: dict[str, threading.Lock] = {}
+        self._async_locks_guard = asyncio.Lock()
+        self._async_key_locks: dict[str, asyncio.Lock] = {}
+
+    def _context_hash(self, context: Mapping[str, Any] | None) -> str | None:
+        return context_fingerprint(context, fields=self.context_fields, ignore_fields=self.ignore_context_fields)
+
+    @staticmethod
+    def _metadata_matches(entry: CacheEntry, metadata_filter: Mapping[str, Any] | None) -> bool:
+        return metadata_filter is None or all(
+            entry.metadata.get(key) == value for key, value in metadata_filter.items()
+        )
+
+    def _validate(
+        self,
+        entry: CacheEntry,
+        *,
+        context_hash: str | None,
+        metadata_filter: Mapping[str, Any] | None,
+        query: str,
+        similarity: float,
+        context: dict[str, Any] | None,
+    ) -> str | None:
+        if entry.invalidated:
+            return "invalidated"
+        if entry.expired:
+            return "expired"
+        if entry.context_hash != context_hash:
+            return "context mismatch"
+        if not self._metadata_matches(entry, metadata_filter):
+            return "metadata mismatch"
+        if not self.verifier.verify(query, entry, similarity, context):
+            return "verifier rejected"
+        return None
+
+    def get(
+        self,
+        key: str,
+        *,
+        namespace: str = "default",
+        threshold: float | None = None,
+        top_k: int | None = None,
+        context: Mapping[str, Any] | None = None,
+        metadata_filter: Mapping[str, Any] | None = None,
+        semantic: bool = True,
+        debug: bool = False,
+    ) -> CacheResult:
+        started = time.perf_counter()
+        if threshold is not None and not 0.0 <= threshold <= 1.0:
+            raise ValueError("threshold must be between 0 and 1.")
+        if top_k is not None and top_k < 1:
+            raise ValueError("top_k must be at least 1.")
+        normalized = normalize_key(key)
+        context_dict = dict(context) if context is not None else None
+        fingerprint = self._context_hash(context)
+        explanations: list[CandidateExplanation] = []
+
+        for entry in self.storage.exact_candidates(normalized, namespace, self.embedding_provider.model_id):
+            reason = self._validate(
+                entry,
+                context_hash=fingerprint,
+                metadata_filter=metadata_filter,
+                query=key,
+                similarity=1.0,
+                context=context_dict,
+            )
+            explanations.append(CandidateExplanation(entry.id, entry.key, 1.0, reason is None, reason or "accepted"))
+            if reason is None:
+                latency = (time.perf_counter() - started) * 1000
+                self.storage.record_hit(entry.id, "exact", latency)
+                return CacheResult(
+                    True,
+                    entry.value,
+                    entry.id,
+                    "exact",
+                    1.0,
+                    latency,
+                    entry.created_at,
+                    entry.metadata,
+                    tuple(explanations) if debug else (),
+                )
+
+        if semantic:
+            vectors = self.embedding_provider.embed([key])
+            if len(vectors) != 1:
+                raise ValueError("Embedding provider must return exactly one vector for one input.")
+            candidates = self.storage.semantic_candidates(namespace, self.embedding_provider.model_id)
+            active_threshold = self.similarity_threshold if threshold is None else threshold
+            for entry, similarity in self.index.search(vectors[0], candidates, top_k or self.top_k):
+                if entry.normalized_key == normalized:
+                    continue
+                reason = (
+                    "below threshold"
+                    if similarity < active_threshold
+                    else self._validate(
+                        entry,
+                        context_hash=fingerprint,
+                        metadata_filter=metadata_filter,
+                        query=key,
+                        similarity=similarity,
+                        context=context_dict,
+                    )
+                )
+                explanations.append(
+                    CandidateExplanation(entry.id, entry.key, similarity, reason is None, reason or "accepted")
+                )
+                if reason is None:
+                    latency = (time.perf_counter() - started) * 1000
+                    self.storage.record_hit(entry.id, "semantic", latency)
+                    return CacheResult(
+                        True,
+                        entry.value,
+                        entry.id,
+                        "semantic",
+                        similarity,
+                        latency,
+                        entry.created_at,
+                        entry.metadata,
+                        tuple(explanations) if debug else (),
+                    )
+
+        latency = (time.perf_counter() - started) * 1000
+        self.storage.record_miss(latency)
+        return CacheResult(False, None, None, "miss", None, latency, candidates=tuple(explanations) if debug else ())
+
+    def set(
+        self,
+        key: str,
+        value: Any,
+        *,
+        namespace: str = "default",
+        ttl: float | None = None,
+        context: Mapping[str, Any] | None = None,
+        metadata: Mapping[str, Any] | None = None,
+        provider: str | None = None,
+        model: str | None = None,
+    ) -> CacheEntry:
+        normalized = normalize_key(key)
+        effective_ttl = self.default_ttl if ttl is None else ttl
+        if effective_ttl is not None and effective_ttl < 0:
+            raise ValueError("ttl must be non-negative or None.")
+        vectors = self.embedding_provider.embed([key])
+        if len(vectors) != 1 or not vectors[0]:
+            raise ValueError("Embedding provider returned an invalid vector.")
+        now = datetime.now(UTC)
+        entry = CacheEntry(
+            id=str(uuid.uuid4()),
+            key=key,
+            normalized_key=normalized,
+            value=value,
+            embedding=vectors[0],
+            embedding_model=self.embedding_provider.model_id,
+            namespace=namespace,
+            created_at=now,
+            updated_at=now,
+            expires_at=now + timedelta(seconds=effective_ttl) if effective_ttl is not None else None,
+            context_hash=self._context_hash(context),
+            metadata=dict(metadata or {}),
+            provider=provider,
+            model=model,
+            schema_version=SCHEMA_VERSION,
+        )
+        self.storage.insert(entry)
+        return entry
+
+    def explain(self, key: str, **kwargs: Any) -> CacheResult:
+        kwargs["debug"] = True
+        return self.get(key, **kwargs)
+
+    def _lock_for(self, lock_key: str) -> threading.Lock:
+        with self._locks_guard:
+            return self._key_locks.setdefault(lock_key, threading.Lock())
+
+    def get_or_compute(
+        self, key: str, compute: Callable[[], T], *, return_result: bool = False, **kwargs: Any
+    ) -> T | CacheResult:
+        lookup_keys = {
+            name: kwargs[name]
+            for name in ("namespace", "threshold", "top_k", "context", "metadata_filter", "semantic")
+            if name in kwargs
+        }
+        result = self.get(key, **lookup_keys)
+        if result.hit:
+            return result if return_result else cast(T, result.value)
+        lock_key = f"{lookup_keys.get('namespace', 'default')}:{normalize_key(key)}:{self._context_hash(kwargs.get('context'))}"
+        with self._lock_for(lock_key):
+            result = self.get(key, **lookup_keys)
+            if result.hit:
+                return result if return_result else cast(T, result.value)
+            value = compute()
+            set_keys = {
+                name: kwargs[name]
+                for name in ("namespace", "ttl", "context", "metadata", "provider", "model")
+                if name in kwargs
+            }
+            entry = self.set(key, value, **set_keys)
+            if return_result:
+                return CacheResult(
+                    False, value, entry.id, "miss", None, result.latency_ms, entry.created_at, entry.metadata
+                )
+            return value
+
+    async def aget(self, key: str, **kwargs: Any) -> CacheResult:
+        return await asyncio.to_thread(self.get, key, **kwargs)
+
+    async def aset(self, key: str, value: Any, **kwargs: Any) -> CacheEntry:
+        return await asyncio.to_thread(self.set, key, value, **kwargs)
+
+    async def aget_or_compute(
+        self, key: str, compute: Callable[[], Awaitable[T] | T], *, return_result: bool = False, **kwargs: Any
+    ) -> T | CacheResult:
+        lookup_keys = {
+            name: kwargs[name]
+            for name in ("namespace", "threshold", "top_k", "context", "metadata_filter", "semantic")
+            if name in kwargs
+        }
+        result = await self.aget(key, **lookup_keys)
+        if result.hit:
+            return result if return_result else cast(T, result.value)
+        lock_key = f"{lookup_keys.get('namespace', 'default')}:{normalize_key(key)}:{self._context_hash(kwargs.get('context'))}"
+        async with self._async_locks_guard:
+            lock = self._async_key_locks.setdefault(lock_key, asyncio.Lock())
+        async with lock:
+            result = await self.aget(key, **lookup_keys)
+            if result.hit:
+                return result if return_result else cast(T, result.value)
+            computed = compute()
+            value = await computed if inspect.isawaitable(computed) else computed
+            set_keys = {
+                name: kwargs[name]
+                for name in ("namespace", "ttl", "context", "metadata", "provider", "model")
+                if name in kwargs
+            }
+            entry = await self.aset(key, value, **set_keys)
+            if return_result:
+                return CacheResult(
+                    False, value, entry.id, "miss", None, result.latency_ms, entry.created_at, entry.metadata
+                )
+            return value
+
+    def invalidate(self, *, entry_id: str | None = None, key: str | None = None, namespace: str = "default") -> int:
+        if entry_id is None and key is None:
+            raise ValueError("Provide entry_id or key.")
+        return self.storage.invalidate(
+            entry_id=entry_id,
+            normalized_key=normalize_key(key) if key is not None else None,
+            namespace=None if entry_id is not None else namespace,
+        )
+
+    def invalidate_where(self, metadata: Mapping[str, Any], *, namespace: str | None = None) -> int:
+        return self.storage.invalidate(namespace=namespace, metadata=metadata)
+
+    def clear(self, *, namespace: str | None = None) -> int:
+        return self.storage.clear(namespace)
+
+    def clear_expired(self) -> int:
+        return self.storage.clear_expired()
+
+    def stats(self) -> dict[str, Any]:
+        return self.storage.stats()
+
+    def rebuild_index(self, *, namespace: str | None = None) -> dict[str, int]:
+        entries = self.storage.rebuild_vector_index(self.embedding_provider.model_id)
+        if namespace is not None:
+            entries = [entry for entry in entries if entry.namespace == namespace]
+        return self.index.rebuild(entries)
+
+    def semantic(
+        self,
+        *,
+        key: Callable[..., str] | None = None,
+        context: Callable[..., Mapping[str, Any]] | None = None,
+        **options: Any,
+    ) -> Callable[[Callable[..., T]], Callable[..., T]]:
+        return self._decorator(key=key, context=context, semantic=True, options=options)
+
+    def exact(
+        self,
+        *,
+        key: Callable[..., str] | None = None,
+        context: Callable[..., Mapping[str, Any]] | None = None,
+        **options: Any,
+    ) -> Callable[[Callable[..., T]], Callable[..., T]]:
+        return self._decorator(key=key, context=context, semantic=False, options=options)
+
+    def _decorator(
+        self,
+        *,
+        key: Callable[..., str] | None,
+        context: Callable[..., Mapping[str, Any]] | None,
+        semantic: bool,
+        options: dict[str, Any],
+    ) -> Callable[[Callable[..., T]], Callable[..., T]]:
+        def decorate(function: Callable[..., T]) -> Callable[..., T]:
+            def cache_key(args: tuple[Any, ...], kwargs: dict[str, Any]) -> str:
+                if key is not None:
+                    return key(*args, **kwargs)
+                bound = inspect.signature(function).bind(*args, **kwargs)
+                bound.apply_defaults()
+                from .serialization import dumps
+
+                return f"{function.__module__}.{function.__qualname__}:{dumps(bound.arguments)}"
+
+            if inspect.iscoroutinefunction(function):
+
+                @wraps(function)
+                async def async_wrapper(*args: Any, **kwargs: Any) -> Any:
+                    call_options = dict(options)
+                    call_options["semantic"] = semantic
+                    if context is not None:
+                        call_options["context"] = context(*args, **kwargs)
+                    return await self.aget_or_compute(
+                        cache_key(args, kwargs), lambda: function(*args, **kwargs), **call_options
+                    )
+
+                return cast(Callable[..., T], async_wrapper)
+
+            @wraps(function)
+            def wrapper(*args: Any, **kwargs: Any) -> Any:
+                call_options = dict(options)
+                call_options["semantic"] = semantic
+                if context is not None:
+                    call_options["context"] = context(*args, **kwargs)
+                return self.get_or_compute(cache_key(args, kwargs), lambda: function(*args, **kwargs), **call_options)
+
+            return cast(Callable[..., T], wrapper)
+
+        return decorate

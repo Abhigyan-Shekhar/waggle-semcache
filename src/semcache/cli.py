@@ -1,0 +1,88 @@
+from __future__ import annotations
+
+import argparse
+import dataclasses
+import json
+from pathlib import Path
+from typing import Any
+
+from .cache import SemanticCache
+from .evaluation import LabeledPair, evaluate_thresholds
+from .verifier import DeterministicVerifier
+
+
+def _cache(args: argparse.Namespace) -> SemanticCache:
+    return SemanticCache(Path(args.database))
+
+
+def _print(value: Any) -> None:
+    print(json.dumps(value, indent=2, default=str, sort_keys=True))
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="semcache", description="Inspect and maintain a local SemCache database.")
+    parser.add_argument("--database", "-d", default="./cache.db", help="SQLite database path")
+    subparsers = parser.add_subparsers(dest="command", required=True)
+    subparsers.add_parser("stats")
+    subparsers.add_parser("namespaces")
+    inspect_parser = subparsers.add_parser("inspect")
+    inspect_parser.add_argument("query")
+    inspect_parser.add_argument("--namespace", default="default")
+    clear_parser = subparsers.add_parser("clear")
+    clear_parser.add_argument("--namespace")
+    subparsers.add_parser("clear-expired")
+    subparsers.add_parser("rebuild-index")
+    subparsers.add_parser("doctor")
+    threshold_parser = subparsers.add_parser("benchmark-thresholds")
+    threshold_parser.add_argument("dataset", type=Path)
+    threshold_parser.add_argument("--thresholds", nargs="+", type=float, default=[0.80, 0.85, 0.90, 0.92, 0.95])
+    threshold_parser.add_argument(
+        "--raw", action="store_true", help="Evaluate vector similarity without safety verifier"
+    )
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    cache = _cache(args)
+    if args.command == "stats":
+        _print(cache.stats())
+    elif args.command == "namespaces":
+        _print(cache.storage.namespaces())
+    elif args.command == "inspect":
+        result = cache.explain(args.query, namespace=args.namespace)
+        _print(
+            {
+                "hit": result.hit,
+                "match_type": result.match_type,
+                "similarity": result.similarity,
+                "entry_id": result.entry_id,
+                "candidates": [dataclasses.asdict(candidate) for candidate in result.candidates],
+            }
+        )
+    elif args.command == "clear":
+        _print({"deleted": cache.clear(namespace=args.namespace)})
+    elif args.command == "clear-expired":
+        _print({"deleted": cache.clear_expired()})
+    elif args.command == "rebuild-index":
+        _print(cache.rebuild_index())
+    elif args.command == "doctor":
+        _print(
+            {
+                "database": str(cache.storage.path),
+                "integrity": cache.storage.integrity(),
+                "schema_version": 1,
+                "embedding_model": cache.embedding_provider.model_id,
+                "index": cache.storage.index_status(),
+            }
+        )
+    elif args.command == "benchmark-thresholds":
+        raw_pairs = json.loads(args.dataset.read_text(encoding="utf-8"))
+        pairs = [LabeledPair(left=row["left"], right=row["right"], reusable=bool(row["reusable"])) for row in raw_pairs]
+        candidate_filter = None if args.raw else DeterministicVerifier.text_compatible
+        _print(evaluate_thresholds(pairs, args.thresholds, cache.embedding_provider, candidate_filter))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
