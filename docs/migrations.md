@@ -1,6 +1,6 @@
 # Schema migrations
 
-Schema version 1 is stored in `schema_metadata`. On open, SemCache creates missing version-1 tables and indexes idempotently. A database with a newer version is rejected rather than guessed at.
+The current schema version is stored in `schema_metadata`. On open, SemCache creates missing tables and indexes idempotently. Version 2 adds per-namespace/model index generations used to detect stale ANN sidecars; version-1 databases upgrade without rewriting cache entries. A database with a newer version is rejected rather than guessed at.
 
 Future releases must add ordered, transactional migrations of the form `(from_version, to_version, function)`. A migration must:
 

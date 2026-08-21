@@ -7,3 +7,5 @@
 Do not compare end-to-end MiniLM timings against deterministic test-embedding timings. Do not publish measurements without identifying whether model loading and embedding generation are included.
 
 The first measured local report is [results-2026-08-09.md](../benchmarks/results-2026-08-09.md). It records both raw-vector and verifier-aware threshold results, plus 1K/10K/100K scale measurements.
+
+The [batch and ANN report](../benchmarks/results-2026-08-21-ann.md) measures transactional `set_many` and the optional persistent HNSW backend at 10K and 100K entries.

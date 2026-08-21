@@ -36,19 +36,28 @@ def peak_rss_mib() -> float:
     return bytes_used / (1024 * 1024)
 
 
-def insert_entries(cache: SemanticCache, count: int) -> None:
-    for index in range(count):
-        cache.set(f"benchmark query {index}", index)
+def insert_entries(cache: SemanticCache, count: int, batch_size: int) -> None:
+    for start in range(0, count, batch_size):
+        stop = min(count, start + batch_size)
+        cache.set_many([(f"benchmark query {index}", index) for index in range(start, stop)])
 
 
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--entries", type=int, default=1000)
     parser.add_argument("--lookups", type=int, default=5)
+    parser.add_argument("--batch-size", type=int, default=1)
+    parser.add_argument("--index-backend", choices=("exact", "hnsw"), default="exact")
     args = parser.parse_args()
+    if args.batch_size < 1:
+        parser.error("--batch-size must be at least 1")
     with tempfile.TemporaryDirectory() as directory:
-        cache = SemanticCache(Path(directory) / "bench.db", embedding_provider=BenchmarkEmbeddings())
-        insertion_ms = timed(lambda: insert_entries(cache, args.entries))
+        cache = SemanticCache(
+            Path(directory) / "bench.db",
+            embedding_provider=BenchmarkEmbeddings(),
+            index_backend=args.index_backend,
+        )
+        insertion_ms = timed(lambda: insert_entries(cache, args.entries, args.batch_size))
         exact = repeated(lambda: cache.get(f"benchmark query {args.entries // 2}"), args.lookups)
         semantic = repeated(lambda: cache.get("unseen benchmark query"), args.lookups)
         rebuild_ms = timed(cache.rebuild_index)
@@ -60,6 +69,8 @@ def main() -> None:
         print(
             {
                 "entries": args.entries,
+                "batch_size": args.batch_size,
+                "index_backend": args.index_backend,
                 "total_insert_ms": insertion_ms,
                 "avg_insert_ms": insertion_ms / args.entries,
                 "exact_lookup": exact,

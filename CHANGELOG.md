@@ -1,0 +1,16 @@
+# Changelog
+
+## 0.2.0 — 2026-08-21
+
+- Add transactional, batch-embedding `set_many` and `aset_many` APIs.
+- Add an optional persistent HNSW backend through `semcache[ann]`.
+- Isolate HNSW files by namespace and embedding model.
+- Detect stale sidecars with SQLite-backed index generations.
+- Rebuild missing, stale, corrupt, and incompatible HNSW indexes from SQLite.
+- Recalculate exact cosine similarity before the existing safety pipeline.
+- Add ANN doctor output, recovery tests, CI coverage, and 10K/100K benchmarks.
+
+## 0.1.0 — 2026-08-09
+
+- Initial local-first semantic cache with SQLite persistence.
+- Add exact and semantic matching, TTLs, namespaces, context fingerprints, metadata filters, invalidation, decorators, async APIs, metrics, explainability, CLI tools, and threshold evaluation.

@@ -8,11 +8,13 @@ from typing import Any
 
 from .cache import SemanticCache
 from .evaluation import LabeledPair, evaluate_thresholds
+from .index import HNSWVectorIndex
+from .storage import SCHEMA_VERSION
 from .verifier import DeterministicVerifier
 
 
 def _cache(args: argparse.Namespace) -> SemanticCache:
-    return SemanticCache(Path(args.database))
+    return SemanticCache(Path(args.database), index_backend=args.index_backend)
 
 
 def _print(value: Any) -> None:
@@ -22,6 +24,9 @@ def _print(value: Any) -> None:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="semcache", description="Inspect and maintain a local SemCache database.")
     parser.add_argument("--database", "-d", default="./cache.db", help="SQLite database path")
+    parser.add_argument(
+        "--index-backend", choices=("exact", "hnsw"), default="exact", help="Semantic candidate index backend"
+    )
     subparsers = parser.add_subparsers(dest="command", required=True)
     subparsers.add_parser("stats")
     subparsers.add_parser("namespaces")
@@ -67,15 +72,17 @@ def main(argv: list[str] | None = None) -> int:
     elif args.command == "rebuild-index":
         _print(cache.rebuild_index())
     elif args.command == "doctor":
-        _print(
-            {
-                "database": str(cache.storage.path),
-                "integrity": cache.storage.integrity(),
-                "schema_version": 1,
-                "embedding_model": cache.embedding_provider.model_id,
-                "index": cache.storage.index_status(),
-            }
-        )
+        report = {
+            "database": str(cache.storage.path),
+            "integrity": cache.storage.integrity(),
+            "schema_version": SCHEMA_VERSION,
+            "embedding_model": cache.embedding_provider.model_id,
+            "index_backend": cache.index_backend,
+            "index": cache.storage.index_status(),
+        }
+        if isinstance(cache.index, HNSWVectorIndex):
+            report["ann_index"] = cache.index.status()
+        _print(report)
     elif args.command == "benchmark-thresholds":
         raw_pairs = json.loads(args.dataset.read_text(encoding="utf-8"))
         pairs = [LabeledPair(left=row["left"], right=row["right"], reusable=bool(row["reusable"])) for row in raw_pairs]

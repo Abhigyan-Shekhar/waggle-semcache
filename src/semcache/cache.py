@@ -5,15 +5,16 @@ import inspect
 import threading
 import time
 import uuid
+import warnings
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from datetime import UTC, datetime, timedelta
 from functools import wraps
 from pathlib import Path
-from typing import Any, TypeVar, cast
+from typing import Any, Literal, TypeVar, cast
 
 from .embeddings import DEFAULT_MODEL_NAME, DEFAULT_MODEL_REVISION, EmbeddingProvider, LocalEmbeddingProvider
 from .fingerprint import context_fingerprint, normalize_key
-from .index import LocalVectorIndex
+from .index import HNSWVectorIndex, LocalVectorIndex
 from .models import CacheEntry, CacheResult, CandidateExplanation
 from .storage import SCHEMA_VERSION, SQLiteStorage
 from .verifier import CacheVerifier, DeterministicVerifier
@@ -35,6 +36,8 @@ class SemanticCache:
         context_fields: Iterable[str] | None = None,
         ignore_context_fields: Iterable[str] = (),
         verifier: CacheVerifier | None = None,
+        index_backend: Literal["exact", "hnsw"] = "exact",
+        index_path: str | Path | None = None,
     ) -> None:
         if not 0.0 <= similarity_threshold <= 1.0:
             raise ValueError("similarity_threshold must be between 0 and 1.")
@@ -42,11 +45,17 @@ class SemanticCache:
             raise ValueError("top_k must be at least 1.")
         if default_ttl is not None and default_ttl < 0:
             raise ValueError("default_ttl must be non-negative or None.")
+        if index_backend not in {"exact", "hnsw"}:
+            raise ValueError("index_backend must be 'exact' or 'hnsw'.")
         self.storage = SQLiteStorage(path)
         self.embedding_provider = embedding_provider or LocalEmbeddingProvider(
             embedding_model, revision=embedding_revision
         )
-        self.index = LocalVectorIndex()
+        self.index_backend = index_backend
+        self._exact_index = LocalVectorIndex()
+        self.index = (
+            HNSWVectorIndex(self.storage, directory=index_path) if index_backend == "hnsw" else self._exact_index
+        )
         self.similarity_threshold = similarity_threshold
         self.top_k = top_k
         self.default_ttl = default_ttl
@@ -140,11 +149,19 @@ class SemanticCache:
             vectors = self.embedding_provider.embed([key])
             if len(vectors) != 1:
                 raise ValueError("Embedding provider must return exactly one vector for one input.")
-            candidates = self.storage.semantic_candidates(namespace, self.embedding_provider.model_id)
+            if isinstance(self.index, HNSWVectorIndex):
+                approximate = self.index.search(
+                    vectors[0], namespace, self.embedding_provider.model_id, max((top_k or self.top_k) * 4, 32)
+                )
+                candidates = self.storage.entries_by_ids([entry_id for entry_id, _ in approximate])
+                candidates = [entry for entry in candidates if entry.normalized_key != normalized]
+                ranked = self._exact_index.search(vectors[0], candidates, top_k or self.top_k)
+            else:
+                candidates = self.storage.semantic_candidates(namespace, self.embedding_provider.model_id)
+                candidates = [entry for entry in candidates if entry.normalized_key != normalized]
+                ranked = self.index.search(vectors[0], candidates, top_k or self.top_k)
             active_threshold = self.similarity_threshold if threshold is None else threshold
-            for entry, similarity in self.index.search(vectors[0], candidates, top_k or self.top_k):
-                if entry.normalized_key == normalized:
-                    continue
+            for entry, similarity in ranked:
                 reason = (
                     "below threshold"
                     if similarity < active_threshold
@@ -191,33 +208,81 @@ class SemanticCache:
         provider: str | None = None,
         model: str | None = None,
     ) -> CacheEntry:
-        normalized = normalize_key(key)
+        return self.set_many(
+            [(key, value)],
+            namespace=namespace,
+            ttl=ttl,
+            context=context,
+            metadata=metadata,
+            provider=provider,
+            model=model,
+        )[0]
+
+    def set_many(
+        self,
+        items: Iterable[tuple[str, Any]],
+        *,
+        namespace: str = "default",
+        ttl: float | None = None,
+        context: Mapping[str, Any] | None = None,
+        metadata: Mapping[str, Any] | None = None,
+        provider: str | None = None,
+        model: str | None = None,
+    ) -> list[CacheEntry]:
+        values = list(items)
+        if not values:
+            return []
+        normalized_keys = [normalize_key(key) for key, _ in values]
         effective_ttl = self.default_ttl if ttl is None else ttl
         if effective_ttl is not None and effective_ttl < 0:
             raise ValueError("ttl must be non-negative or None.")
-        vectors = self.embedding_provider.embed([key])
-        if len(vectors) != 1 or not vectors[0]:
-            raise ValueError("Embedding provider returned an invalid vector.")
+        from .serialization import dumps
+
+        metadata_dict = dict(metadata or {})
+        dumps(metadata_dict)
+        for _, value in values:
+            dumps(value)
+        vectors = self.embedding_provider.embed([key for key, _ in values])
+        if len(vectors) != len(values) or any(not vector for vector in vectors):
+            raise ValueError("Embedding provider returned an invalid number of vectors or an empty vector.")
+        dimensions = {len(vector) for vector in vectors}
+        if len(dimensions) != 1:
+            raise ValueError("Embedding provider returned vectors with inconsistent dimensions.")
         now = datetime.now(UTC)
-        entry = CacheEntry(
-            id=str(uuid.uuid4()),
-            key=key,
-            normalized_key=normalized,
-            value=value,
-            embedding=vectors[0],
-            embedding_model=self.embedding_provider.model_id,
-            namespace=namespace,
-            created_at=now,
-            updated_at=now,
-            expires_at=now + timedelta(seconds=effective_ttl) if effective_ttl is not None else None,
-            context_hash=self._context_hash(context),
-            metadata=dict(metadata or {}),
-            provider=provider,
-            model=model,
-            schema_version=SCHEMA_VERSION,
-        )
-        self.storage.insert(entry)
-        return entry
+        expires_at = now + timedelta(seconds=effective_ttl) if effective_ttl is not None else None
+        fingerprint = self._context_hash(context)
+        entries = [
+            CacheEntry(
+                id=str(uuid.uuid4()),
+                key=key,
+                normalized_key=normalized,
+                value=value,
+                embedding=vector,
+                embedding_model=self.embedding_provider.model_id,
+                namespace=namespace,
+                created_at=now,
+                updated_at=now,
+                expires_at=expires_at,
+                context_hash=fingerprint,
+                metadata=dict(metadata_dict),
+                provider=provider,
+                model=model,
+                schema_version=SCHEMA_VERSION,
+            )
+            for (key, value), normalized, vector in zip(values, normalized_keys, vectors, strict=True)
+        ]
+        self.storage.insert_many(entries)
+        if isinstance(self.index, HNSWVectorIndex):
+            try:
+                self.index.add(entries)
+            except (OSError, RuntimeError, ValueError):
+                warnings.warn(
+                    "Entries were committed to SQLite, but the HNSW sidecar update failed; "
+                    "semantic lookup will rebuild it from SQLite.",
+                    RuntimeWarning,
+                    stacklevel=2,
+                )
+        return entries
 
     def explain(self, key: str, **kwargs: Any) -> CacheResult:
         kwargs["debug"] = True
@@ -261,6 +326,10 @@ class SemanticCache:
 
     async def aset(self, key: str, value: Any, **kwargs: Any) -> CacheEntry:
         return await asyncio.to_thread(self.set, key, value, **kwargs)
+
+    async def aset_many(self, items: Iterable[tuple[str, Any]], **kwargs: Any) -> list[CacheEntry]:
+        values = list(items)
+        return await asyncio.to_thread(self.set_many, values, **kwargs)
 
     async def aget_or_compute(
         self, key: str, compute: Callable[[], Awaitable[T] | T], *, return_result: bool = False, **kwargs: Any
@@ -317,8 +386,13 @@ class SemanticCache:
 
     def rebuild_index(self, *, namespace: str | None = None) -> dict[str, int]:
         entries = self.storage.rebuild_vector_index(self.embedding_provider.model_id)
+        entries = [entry for entry in entries if not entry.invalidated]
         if namespace is not None:
             entries = [entry for entry in entries if entry.namespace == namespace]
+            if isinstance(self.index, HNSWVectorIndex) and not entries:
+                self.index.remove_scope(namespace, self.embedding_provider.model_id)
+        elif isinstance(self.index, HNSWVectorIndex):
+            self.index.prune_model(self.embedding_provider.model_id, {entry.namespace for entry in entries})
         return self.index.rebuild(entries)
 
     def semantic(

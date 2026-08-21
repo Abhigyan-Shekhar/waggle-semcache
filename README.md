@@ -63,6 +63,7 @@ Context is canonicalized and SHA-256 fingerprinted; raw context is not stored. C
 
 ```python
 cache.set(key, value, namespace="support", ttl=3600, context={...}, metadata={...})
+cache.set_many([("first request", value1), ("second request", value2)], namespace="support")
 result = cache.get(key, namespace="support", threshold=0.94)
 value = cache.get_or_compute(key, compute=callable, namespace="support")
 
@@ -104,6 +105,20 @@ answer = await cache.aget_or_compute(
 
 Blocking SQLite and embedding work runs off the event loop. The awaited computation itself stays async. Concurrent identical misses are coalesced per process without holding a global lock during the slow call.
 
+### Large local indexes
+
+The default exact cosine backend is dependency-free and deterministic. For large namespaces, install the optional persistent HNSW backend:
+
+```bash
+pip install 'semcache[ann]'
+```
+
+```python
+cache = SemanticCache("./cache.db", index_backend="hnsw")
+```
+
+HNSW files are stored beside the SQLite database, separately for each namespace and embedding model. SQLite remains the source of truth. Every HNSW file carries the corresponding SQLite generation and is rebuilt automatically when missing, stale, corrupt, or incompatible. Candidate similarities are recalculated exactly before safety validation.
+
 ## Exact embedding cache vs semantic response cache
 
 An embedding computation cache maps an exact text to its previous vector. A semantic response cache maps a sufficiently equivalent request to a previous computation. For an embedding cache, use `semantic=False` or `@cache.exact`; never semantically reuse an embedding for different text.
@@ -118,6 +133,7 @@ semcache -d ./cache.db clear --namespace support
 semcache -d ./cache.db clear-expired
 semcache -d ./cache.db rebuild-index
 semcache -d ./cache.db doctor
+semcache -d ./cache.db --index-backend hnsw rebuild-index
 semcache -d ./cache.db benchmark-thresholds benchmarks/paraphrases.json
 ```
 
@@ -134,9 +150,9 @@ python benchmarks/benchmark.py --entries 1000
 python benchmarks/thresholds.py benchmarks/paraphrases.json
 ```
 
-The scripts report measurements from the current machine. This README intentionally contains no invented performance numbers. See [benchmark methodology](docs/benchmarks.md) and the [first measured local report](benchmarks/results-2026-08-09.md).
+The scripts report measurements from the current machine. This README intentionally contains no invented performance numbers. See [benchmark methodology](docs/benchmarks.md), [threshold and exact-index calibration](benchmarks/results-2026-08-09.md), and [transactional batching with persistent HNSW](benchmarks/results-2026-08-21-ann.md).
 
-The version 0.1 default threshold is `0.85`. It is a conservative baseline selected from the repository's labeled MiniLM evaluation, not a universal optimum. Run `benchmark-thresholds` on your own workload before production use; context fingerprints and metadata remain mandatory for dynamic or operationally sensitive results.
+The default threshold is `0.85`. It is a conservative baseline selected from the repository's labeled MiniLM evaluation, not a universal optimum. Run `benchmark-thresholds` on your own workload before production use; context fingerprints and metadata remain mandatory for dynamic or operationally sensitive results.
 
 ## Development
 

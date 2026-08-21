@@ -12,7 +12,7 @@ from typing import Any
 from ..models import CacheEntry
 from ..serialization import dumps, loads
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS schema_metadata (
@@ -54,6 +54,12 @@ CREATE TABLE IF NOT EXISTS vector_index (
     FOREIGN KEY(entry_id) REFERENCES cache_entries(id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS idx_vector_index_scope ON vector_index(namespace, embedding_model);
+CREATE TABLE IF NOT EXISTS index_generations (
+    namespace TEXT NOT NULL,
+    embedding_model TEXT NOT NULL,
+    generation INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY(namespace, embedding_model)
+);
 CREATE TABLE IF NOT EXISTS cache_metrics (
     id INTEGER PRIMARY KEY CHECK(id = 1),
     exact_hits INTEGER NOT NULL DEFAULT 0,
@@ -140,42 +146,68 @@ class SQLiteStorage:
         )
 
     def insert(self, entry: CacheEntry) -> None:
+        self.insert_many([entry])
+
+    @staticmethod
+    def _entry_values(entry: CacheEntry) -> tuple[Any, ...]:
+        return (
+            entry.id,
+            entry.key,
+            entry.normalized_key,
+            dumps(entry.value),
+            _encode_vector(entry.embedding),
+            len(entry.embedding),
+            entry.embedding_model,
+            entry.namespace,
+            entry.created_at.isoformat(),
+            entry.updated_at.isoformat(),
+            entry.expires_at.isoformat() if entry.expires_at else None,
+            entry.context_hash,
+            dumps(entry.metadata),
+            entry.hit_count,
+            entry.last_accessed_at.isoformat() if entry.last_accessed_at else None,
+            int(entry.invalidated),
+            entry.provider,
+            entry.model,
+            entry.schema_version,
+        )
+
+    @staticmethod
+    def _vector_values(entry: CacheEntry) -> tuple[Any, ...]:
+        return (
+            entry.id,
+            _encode_vector(entry.embedding),
+            len(entry.embedding),
+            entry.embedding_model,
+            entry.namespace,
+        )
+
+    @staticmethod
+    def _bump_generations(connection: sqlite3.Connection, scopes: set[tuple[str, str]]) -> None:
+        connection.executemany(
+            """INSERT INTO index_generations(namespace, embedding_model, generation) VALUES (?, ?, 1)
+               ON CONFLICT(namespace, embedding_model)
+               DO UPDATE SET generation=generation+1""",
+            sorted(scopes),
+        )
+
+    def insert_many(self, entries: list[CacheEntry]) -> None:
+        if not entries:
+            return
+        entry_values = [self._entry_values(entry) for entry in entries]
+        vector_values = [self._vector_values(entry) for entry in entries]
+        scopes = {(entry.namespace, entry.embedding_model) for entry in entries}
         with self._write_lock, self.connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
-            connection.execute(
+            connection.executemany(
                 """INSERT INTO cache_entries VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-                (
-                    entry.id,
-                    entry.key,
-                    entry.normalized_key,
-                    dumps(entry.value),
-                    _encode_vector(entry.embedding),
-                    len(entry.embedding),
-                    entry.embedding_model,
-                    entry.namespace,
-                    entry.created_at.isoformat(),
-                    entry.updated_at.isoformat(),
-                    entry.expires_at.isoformat() if entry.expires_at else None,
-                    entry.context_hash,
-                    dumps(entry.metadata),
-                    entry.hit_count,
-                    entry.last_accessed_at.isoformat() if entry.last_accessed_at else None,
-                    int(entry.invalidated),
-                    entry.provider,
-                    entry.model,
-                    entry.schema_version,
-                ),
+                entry_values,
             )
-            connection.execute(
+            connection.executemany(
                 "INSERT INTO vector_index(entry_id, embedding, embedding_dim, embedding_model, namespace) VALUES (?,?,?,?,?)",
-                (
-                    entry.id,
-                    _encode_vector(entry.embedding),
-                    len(entry.embedding),
-                    entry.embedding_model,
-                    entry.namespace,
-                ),
+                vector_values,
             )
+            self._bump_generations(connection, scopes)
             connection.commit()
 
     def exact_candidates(self, normalized_key: str, namespace: str, embedding_model: str) -> list[CacheEntry]:
@@ -195,6 +227,25 @@ class SQLiteStorage:
                 (namespace, embedding_model),
             ).fetchall()
         return [self._entry(row) for row in rows]
+
+    def entries_by_ids(self, entry_ids: list[str]) -> list[CacheEntry]:
+        if not entry_ids:
+            return []
+        placeholders = ",".join("?" for _ in entry_ids)
+        with self.connect() as connection:
+            rows = connection.execute(
+                f"SELECT * FROM cache_entries WHERE id IN ({placeholders}) AND invalidated=0", entry_ids
+            ).fetchall()
+        by_id = {row["id"]: self._entry(row) for row in rows}
+        return [by_id[entry_id] for entry_id in entry_ids if entry_id in by_id]
+
+    def index_generation(self, namespace: str, embedding_model: str) -> int:
+        with self.connect() as connection:
+            row = connection.execute(
+                "SELECT generation FROM index_generations WHERE namespace=? AND embedding_model=?",
+                (namespace, embedding_model),
+            ).fetchone()
+        return int(row[0]) if row else 0
 
     def record_hit(self, entry_id: str, match_type: str, latency_ms: float) -> None:
         column = "exact_hits" if match_type == "exact" else "semantic_hits"
@@ -239,7 +290,8 @@ class SQLiteStorage:
         with self._write_lock, self.connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             rows = connection.execute(
-                f"SELECT id, metadata_json FROM cache_entries WHERE {' AND '.join(clauses)}", params
+                f"SELECT id, namespace, embedding_model, metadata_json FROM cache_entries WHERE {' AND '.join(clauses)}",
+                params,
             ).fetchall()
             ids = [
                 row["id"]
@@ -251,6 +303,11 @@ class SQLiteStorage:
                     "UPDATE cache_entries SET invalidated=1, updated_at=? WHERE id=?",
                     [(_now().isoformat(), value) for value in ids],
                 )
+                selected = set(ids)
+                self._bump_generations(
+                    connection,
+                    {(row["namespace"], row["embedding_model"]) for row in rows if row["id"] in selected},
+                )
             connection.commit()
         return len(ids)
 
@@ -258,25 +315,42 @@ class SQLiteStorage:
         with self._write_lock, self.connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             if namespace is None:
+                scope_rows = connection.execute(
+                    "SELECT DISTINCT namespace, embedding_model FROM cache_entries"
+                ).fetchall()
+            else:
+                scope_rows = connection.execute(
+                    "SELECT DISTINCT namespace, embedding_model FROM cache_entries WHERE namespace=?", (namespace,)
+                ).fetchall()
+            scopes = {(row["namespace"], row["embedding_model"]) for row in scope_rows}
+            if namespace is None:
                 connection.execute("DELETE FROM vector_index")
                 cursor = connection.execute("DELETE FROM cache_entries")
             else:
                 connection.execute("DELETE FROM vector_index WHERE namespace=?", (namespace,))
                 cursor = connection.execute("DELETE FROM cache_entries WHERE namespace=?", (namespace,))
             count = cursor.rowcount
+            self._bump_generations(connection, scopes)
             connection.commit()
         return count
 
     def clear_expired(self) -> int:
         with self._write_lock, self.connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
+            now = _now().isoformat()
+            scope_rows = connection.execute(
+                """SELECT DISTINCT namespace, embedding_model FROM cache_entries
+                   WHERE expires_at IS NOT NULL AND expires_at<=?""",
+                (now,),
+            ).fetchall()
             connection.execute(
                 "DELETE FROM vector_index WHERE entry_id IN (SELECT id FROM cache_entries WHERE expires_at IS NOT NULL AND expires_at<=?)",
-                (_now().isoformat(),),
+                (now,),
             )
             cursor = connection.execute(
-                "DELETE FROM cache_entries WHERE expires_at IS NOT NULL AND expires_at<=?", (_now().isoformat(),)
+                "DELETE FROM cache_entries WHERE expires_at IS NOT NULL AND expires_at<=?", (now,)
             )
+            self._bump_generations(connection, {(row["namespace"], row["embedding_model"]) for row in scope_rows})
             connection.commit()
             return cursor.rowcount
 

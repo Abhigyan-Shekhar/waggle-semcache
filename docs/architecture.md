@@ -15,7 +15,9 @@ get(key)
   -> CacheResult and metrics
 ```
 
-SQLite stores every source vector on its cache row as little-endian float32 plus its dimension and model ID. A dedicated `vector_index` table is maintained in the same insertion transaction and scopes semantic retrieval by namespace and model. It can be deleted and rebuilt entirely from cache rows. The in-process ranker performs an exact cosine scan over those indexed candidates, chosen for installation reliability and deterministic behavior. It is appropriate for the initial local workload; the index interface is the intended seam for HNSW once measured workloads justify a native dependency.
+SQLite stores every source vector on its cache row as little-endian float32 plus its dimension and model ID. A dedicated `vector_index` table is maintained in the same insertion transaction and scopes semantic retrieval by namespace and model. It can be deleted and rebuilt entirely from cache rows.
+
+The default in-process ranker performs an exact cosine scan over those indexed candidates. The optional HNSW backend persists one index per namespace/model scope beside the database. SQLite generations detect stale sidecars after inserts, invalidation, clearing, or another process's writes. Missing, stale, corrupt, and incompatible HNSW files rebuild from SQLite. HNSW only generates candidates; SemCache reloads their durable rows, recalculates exact cosine similarity, then applies the normal threshold and safety pipeline.
 
 ## Schema
 
