@@ -114,6 +114,26 @@ response = client.chat.completions.create(
 
 Existing call sites keep the same `client.chat.completions.create(...)` and `client.responses.create(...)` paths and receive native SDK objects on misses and hits. The wrapper fingerprints the model, conversation history, tools, response format, and generation parameters while using the final text user input for semantic matching. Multimodal requests fall back to exact hashed keys and streaming passes through uncached. See the [OpenAI-compatible integration guide](docs/openai-compatible.md).
 
+## LangChain integration
+
+Register SemCache through LangChain's native global cache hook; existing model calls do not change:
+
+```bash
+pip install 'semcache[langchain]'
+```
+
+```python
+from langchain_core.globals import set_llm_cache
+
+from semcache import SemanticCache
+from semcache.integrations.langchain import SemCacheLangChainCache
+
+set_llm_cache(SemCacheLangChainCache(SemanticCache("./cache.db")))
+answer = model.invoke("Explain gradient descent")
+```
+
+The adapter implements `BaseCache` sync and async methods, preserves native `Generation` and `ChatGeneration` values, and fingerprints the complete LangChain model configuration as a strict reuse boundary. It also accepts per-integration namespaces, TTLs, thresholds, exact-only mode, and cache policies. See the [LangChain integration guide](docs/langchain.md).
+
 ## API
 
 ```python

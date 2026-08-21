@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Add a native sync/async LangChain `BaseCache` adapter for unchanged global or per-model integration.
+- Preserve LangChain generation types with JSON serialization and fingerprint LLM configuration instead of storing it raw.
+- Add an optional `semcache[langchain]` extra and real `langchain-core` compatibility tests.
 - Add `wrap_openai` as a drop-in sync/async client proxy that preserves native completion response types.
 - Cache both Chat Completions and Responses API calls through their unchanged SDK paths.
 - Preserve the original client type for static analysis and delegate non-cached resources, helpers, configuration, and lifecycle APIs.

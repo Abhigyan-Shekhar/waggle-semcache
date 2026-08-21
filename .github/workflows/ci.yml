@@ -34,3 +34,18 @@ jobs:
           python-version: "3.12"
       - run: python -m pip install -e '.[dev,openai]'
       - run: pytest tests/test_openai_integration.py tests/test_openai_proxy.py tests/integration/test_openai_sdk.py
+  langchain:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        langchain-core: ["0.3.0", "latest"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - if: matrix.langchain-core == 'latest'
+        run: python -m pip install -e '.[dev,langchain]'
+      - if: matrix.langchain-core != 'latest'
+        run: python -m pip install -e '.[dev]' 'langchain-core==${{ matrix.langchain-core }}'
+      - run: pytest tests/integration/test_langchain.py
