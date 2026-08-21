@@ -13,9 +13,10 @@ from pathlib import Path
 from typing import Any, Literal, TypeVar, cast
 
 from .embeddings import DEFAULT_MODEL_NAME, DEFAULT_MODEL_REVISION, EmbeddingProvider, LocalEmbeddingProvider
-from .fingerprint import context_fingerprint, normalize_key
+from .fingerprint import context_fingerprint, invariant_fingerprint, normalize_key
 from .index import HNSWVectorIndex, LocalVectorIndex
 from .models import CacheEntry, CacheResult, CandidateExplanation
+from .policy import CachePolicy, CachePolicyDecision, CacheRequest
 from .storage import SCHEMA_VERSION, SQLiteStorage
 from .verifier import CacheVerifier, DeterministicVerifier
 
@@ -36,6 +37,7 @@ class SemanticCache:
         context_fields: Iterable[str] | None = None,
         ignore_context_fields: Iterable[str] = (),
         verifier: CacheVerifier | None = None,
+        policy: CachePolicy | None = None,
         index_backend: Literal["exact", "hnsw"] = "exact",
         index_path: str | Path | None = None,
     ) -> None:
@@ -62,6 +64,7 @@ class SemanticCache:
         self.context_fields = tuple(context_fields) if context_fields is not None else None
         self.ignore_context_fields = tuple(ignore_context_fields)
         self.verifier = verifier or DeterministicVerifier()
+        self.policy = policy
         self._locks_guard = threading.Lock()
         self._key_locks: dict[str, threading.Lock] = {}
         self._async_locks_guard = asyncio.Lock()
@@ -69,6 +72,21 @@ class SemanticCache:
 
     def _context_hash(self, context: Mapping[str, Any] | None) -> str | None:
         return context_fingerprint(context, fields=self.context_fields, ignore_fields=self.ignore_context_fields)
+
+    def _policy_decision(
+        self,
+        key: str,
+        namespace: str,
+        context: Mapping[str, Any] | None,
+        policy: CachePolicy | None,
+    ) -> CachePolicyDecision:
+        evaluator = policy if policy is not None else self.policy
+        if evaluator is None:
+            return CachePolicyDecision()
+        decision = evaluator(CacheRequest(key=key, namespace=namespace, context=context))
+        if not isinstance(decision, CachePolicyDecision):
+            raise TypeError("Cache policies must return CachePolicyDecision.")
+        return decision
 
     @staticmethod
     def _metadata_matches(entry: CacheEntry, metadata_filter: Mapping[str, Any] | None) -> bool:
@@ -81,6 +99,7 @@ class SemanticCache:
         entry: CacheEntry,
         *,
         context_hash: str | None,
+        invariant_hash: str | None,
         metadata_filter: Mapping[str, Any] | None,
         query: str,
         similarity: float,
@@ -92,6 +111,8 @@ class SemanticCache:
             return "expired"
         if entry.context_hash != context_hash:
             return "context mismatch"
+        if entry.invariant_hash != invariant_hash:
+            return "invariant mismatch"
         if not self._metadata_matches(entry, metadata_filter):
             return "metadata mismatch"
         if not self.verifier.verify(query, entry, similarity, context):
@@ -107,6 +128,7 @@ class SemanticCache:
         top_k: int | None = None,
         context: Mapping[str, Any] | None = None,
         metadata_filter: Mapping[str, Any] | None = None,
+        policy: CachePolicy | None = None,
         semantic: bool = True,
         debug: bool = False,
     ) -> CacheResult:
@@ -117,13 +139,19 @@ class SemanticCache:
             raise ValueError("top_k must be at least 1.")
         normalized = normalize_key(key)
         context_dict = dict(context) if context is not None else None
+        decision = self._policy_decision(key, namespace, context_dict, policy)
+        if not decision.cacheable:
+            latency = (time.perf_counter() - started) * 1000
+            return CacheResult(False, None, None, "bypass", None, latency, reason=decision.reason)
         fingerprint = self._context_hash(context)
+        invariant_hash = invariant_fingerprint(decision.invariants, policy_version=decision.policy_version)
         explanations: list[CandidateExplanation] = []
 
         for entry in self.storage.exact_candidates(normalized, namespace, self.embedding_provider.model_id):
             reason = self._validate(
                 entry,
                 context_hash=fingerprint,
+                invariant_hash=invariant_hash,
                 metadata_filter=metadata_filter,
                 query=key,
                 similarity=1.0,
@@ -168,6 +196,7 @@ class SemanticCache:
                     else self._validate(
                         entry,
                         context_hash=fingerprint,
+                        invariant_hash=invariant_hash,
                         metadata_filter=metadata_filter,
                         query=key,
                         similarity=similarity,
@@ -207,6 +236,7 @@ class SemanticCache:
         metadata: Mapping[str, Any] | None = None,
         provider: str | None = None,
         model: str | None = None,
+        policy: CachePolicy | None = None,
     ) -> CacheEntry:
         return self.set_many(
             [(key, value)],
@@ -216,6 +246,7 @@ class SemanticCache:
             metadata=metadata,
             provider=provider,
             model=model,
+            policy=policy,
         )[0]
 
     def set_many(
@@ -228,11 +259,21 @@ class SemanticCache:
         metadata: Mapping[str, Any] | None = None,
         provider: str | None = None,
         model: str | None = None,
+        policy: CachePolicy | None = None,
     ) -> list[CacheEntry]:
         values = list(items)
         if not values:
             return []
         normalized_keys = [normalize_key(key) for key, _ in values]
+        context_dict = dict(context) if context is not None else None
+        decisions = [self._policy_decision(key, namespace, context_dict, policy) for key, _ in values]
+        for (key, _), decision in zip(values, decisions, strict=True):
+            if not decision.cacheable:
+                raise ValueError(f"Cache policy bypassed {key!r}: {decision.reason}")
+        invariant_hashes = [
+            invariant_fingerprint(decision.invariants, policy_version=decision.policy_version)
+            for decision in decisions
+        ]
         effective_ttl = self.default_ttl if ttl is None else ttl
         if effective_ttl is not None and effective_ttl < 0:
             raise ValueError("ttl must be non-negative or None.")
@@ -264,12 +305,15 @@ class SemanticCache:
                 updated_at=now,
                 expires_at=expires_at,
                 context_hash=fingerprint,
+                invariant_hash=invariant_hash,
                 metadata=dict(metadata_dict),
                 provider=provider,
                 model=model,
                 schema_version=SCHEMA_VERSION,
             )
-            for (key, value), normalized, vector in zip(values, normalized_keys, vectors, strict=True)
+            for (key, value), normalized, vector, invariant_hash in zip(
+                values, normalized_keys, vectors, invariant_hashes, strict=True
+            )
         ]
         self.storage.insert_many(entries)
         if isinstance(self.index, HNSWVectorIndex):
@@ -297,21 +341,31 @@ class SemanticCache:
     ) -> T | CacheResult:
         lookup_keys = {
             name: kwargs[name]
-            for name in ("namespace", "threshold", "top_k", "context", "metadata_filter", "semantic")
+            for name in ("namespace", "threshold", "top_k", "context", "metadata_filter", "policy", "semantic")
             if name in kwargs
         }
         result = self.get(key, **lookup_keys)
+        if result.match_type == "bypass":
+            value = compute()
+            if return_result:
+                return CacheResult(False, value, None, "bypass", None, result.latency_ms, reason=result.reason)
+            return value
         if result.hit:
             return result if return_result else cast(T, result.value)
         lock_key = f"{lookup_keys.get('namespace', 'default')}:{normalize_key(key)}:{self._context_hash(kwargs.get('context'))}"
         with self._lock_for(lock_key):
             result = self.get(key, **lookup_keys)
+            if result.match_type == "bypass":
+                value = compute()
+                if return_result:
+                    return CacheResult(False, value, None, "bypass", None, result.latency_ms, reason=result.reason)
+                return value
             if result.hit:
                 return result if return_result else cast(T, result.value)
             value = compute()
             set_keys = {
                 name: kwargs[name]
-                for name in ("namespace", "ttl", "context", "metadata", "provider", "model")
+                for name in ("namespace", "ttl", "context", "metadata", "provider", "model", "policy")
                 if name in kwargs
             }
             entry = self.set(key, value, **set_keys)
@@ -336,10 +390,16 @@ class SemanticCache:
     ) -> T | CacheResult:
         lookup_keys = {
             name: kwargs[name]
-            for name in ("namespace", "threshold", "top_k", "context", "metadata_filter", "semantic")
+            for name in ("namespace", "threshold", "top_k", "context", "metadata_filter", "policy", "semantic")
             if name in kwargs
         }
         result = await self.aget(key, **lookup_keys)
+        if result.match_type == "bypass":
+            computed = compute()
+            value = await computed if inspect.isawaitable(computed) else computed
+            if return_result:
+                return CacheResult(False, value, None, "bypass", None, result.latency_ms, reason=result.reason)
+            return value
         if result.hit:
             return result if return_result else cast(T, result.value)
         lock_key = f"{lookup_keys.get('namespace', 'default')}:{normalize_key(key)}:{self._context_hash(kwargs.get('context'))}"
@@ -347,13 +407,19 @@ class SemanticCache:
             lock = self._async_key_locks.setdefault(lock_key, asyncio.Lock())
         async with lock:
             result = await self.aget(key, **lookup_keys)
+            if result.match_type == "bypass":
+                computed = compute()
+                value = await computed if inspect.isawaitable(computed) else computed
+                if return_result:
+                    return CacheResult(False, value, None, "bypass", None, result.latency_ms, reason=result.reason)
+                return value
             if result.hit:
                 return result if return_result else cast(T, result.value)
             computed = compute()
             value = await computed if inspect.isawaitable(computed) else computed
             set_keys = {
                 name: kwargs[name]
-                for name in ("namespace", "ttl", "context", "metadata", "provider", "model")
+                for name in ("namespace", "ttl", "context", "metadata", "provider", "model", "policy")
                 if name in kwargs
             }
             entry = await self.aset(key, value, **set_keys)

@@ -30,3 +30,12 @@ def context_fingerprint(
     selected = set(fields) if fields is not None else set(context)
     payload = {key: context[key] for key in sorted(selected - ignored) if key in context}
     return hashlib.sha256(dumps(payload).encode("utf-8")).hexdigest()
+
+
+def invariant_fingerprint(invariants: Mapping[str, Any], *, policy_version: str | None = None) -> str | None:
+    """Hash policy-derived compatibility fields without persisting their values."""
+
+    if not invariants and policy_version is None:
+        return None
+    payload = {"invariants": dict(invariants), "policy_version": policy_version}
+    return hashlib.sha256(dumps(payload).encode("utf-8")).hexdigest()

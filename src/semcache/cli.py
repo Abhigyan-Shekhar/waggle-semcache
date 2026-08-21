@@ -83,6 +83,7 @@ def main(argv: list[str] | None = None) -> int:
                 "match_type": result.match_type,
                 "similarity": result.similarity,
                 "entry_id": result.entry_id,
+                "reason": result.reason,
                 "candidates": [dataclasses.asdict(candidate) for candidate in result.candidates],
             }
         )

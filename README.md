@@ -59,6 +59,39 @@ for candidate in result.candidates:
 
 Context is canonicalized and SHA-256 fingerprinted; raw context is not stored. Configure `context_fields` or `ignore_context_fields` on `SemanticCache` to define compatibility. A missing context and a supplied context are intentionally different.
 
+### Application cache policies
+
+Similarity cannot determine whether a workload is cacheable or which business fields must remain identical. Supply a policy to bypass unsafe requests and extract structured reuse invariants before any cache lookup:
+
+```python
+from semcache import CachePolicyDecision, CacheRequest, SemanticCache
+
+
+def support_policy(request: CacheRequest) -> CachePolicyDecision:
+    context = request.context or {}
+    if context.get("personalized"):
+        return CachePolicyDecision.bypass("personalized request")
+    return CachePolicyDecision(
+        invariants={
+            "tenant": context.get("tenant"),
+            "knowledge_base_version": context.get("knowledge_base_version"),
+            "operation": context.get("operation"),
+        },
+        policy_version="support-v1",
+    )
+
+
+cache = SemanticCache(
+    "./cache.db",
+    policy=support_policy,
+    context_fields=("model",),
+)
+```
+
+A bypassed `get_or_compute` runs the function without reading or writing the cache and returns `match_type="bypass"` when `return_result=True`. Invariants and the policy version are canonicalized into a separate SHA-256 fingerprint; raw invariant values are not persisted. A changed invariant is reported as `invariant mismatch`. Increment `policy_version` whenever a policy's compatibility meaning changes.
+
+Policies may also be supplied per call or decorator with `policy=...`. An explicit `set` or `set_many` rejected by policy raises before embedding or writing; a mixed rejected batch remains atomic.
+
 ## API
 
 ```python

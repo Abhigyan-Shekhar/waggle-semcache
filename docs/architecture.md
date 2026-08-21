@@ -2,16 +2,18 @@
 
 ## Boundaries
 
-`SemanticCache` owns cache semantics. `SQLiteStorage` owns transactions and durable rows. `EmbeddingProvider` identifies and creates compatible vectors. `LocalVectorIndex` ranks candidates but never decides whether reuse is safe. `CacheVerifier` is the final extension point.
+`SemanticCache` owns cache semantics. `SQLiteStorage` owns transactions and durable rows. `EmbeddingProvider` identifies and creates compatible vectors. `LocalVectorIndex` ranks candidates but never decides whether reuse is safe. An application `CachePolicy` decides whether a request is eligible and extracts structured invariants before lookup. `CacheVerifier` is the final candidate-level extension point.
 
 ```text
 get(key)
+  -> application cacheability decision + invariant fingerprint
+  -> bypass without lookup when ineligible
   -> normalized exact candidates
   -> safety validation
   -> embed only on miss
   -> namespace/model candidate scan
   -> cosine top-k
-  -> threshold + TTL + context + metadata + verifier
+  -> threshold + TTL + context + invariants + metadata + verifier
   -> CacheResult and metrics
 ```
 
@@ -21,7 +23,7 @@ The default in-process ranker performs an exact cosine scan over those indexed c
 
 ## Schema
 
-`cache_entries` stores immutable identity and creation data plus mutable access/invalidation state. Composite indexes accelerate exact lookup and namespace/model selection. `cache_metrics` maintains aggregate counters. `schema_metadata` records the database schema version.
+`cache_entries` stores immutable identity and creation data plus mutable access/invalidation state. Context and policy-derived invariants have separate hashes so rejection reasons stay inspectable; their raw values are not stored by those mechanisms. Composite indexes accelerate exact lookup and namespace/model selection. `cache_metrics` maintains aggregate counters. `schema_metadata` records the database schema version.
 
 SQLite uses WAL, `synchronous=NORMAL`, a 30-second busy timeout, parameterized statements, and `BEGIN IMMEDIATE` for multi-statement writes. Per-process write locking avoids overlapping use of the same storage object; SQLite handles cross-process serialization.
 
@@ -35,6 +37,8 @@ The useful patterns were local persistence, explicit model identity, float32 vec
 - A corrupt vector length raises explicitly during read or doctor/rebuild.
 - A newer database schema refuses to open.
 - Different embedding model IDs are never compared.
+- Policy-ineligible requests bypass lookup, miss metrics, coalescing, and storage.
+- A policy-version or structured-invariant change cannot reuse an older incompatible entry.
 - Expired or invalidated rows cannot be normal hits.
 - The default verifier rejects common high-impact contradictions in numbers, versions, identifiers, actors, dates, entities, languages, and opposing operations.
 - A failed compute is not cached.

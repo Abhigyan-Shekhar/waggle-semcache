@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Literal
 
-MatchType = Literal["exact", "semantic", "miss"]
+MatchType = Literal["exact", "semantic", "miss", "bypass"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -27,6 +27,7 @@ class CacheEntry:
     provider: str | None = None
     model: str | None = None
     schema_version: int = 1
+    invariant_hash: str | None = None
 
     @property
     def expired(self) -> bool:
@@ -53,3 +54,4 @@ class CacheResult:
     created_at: datetime | None = None
     metadata: dict[str, Any] = field(default_factory=dict)
     candidates: tuple[CandidateExplanation, ...] = ()
+    reason: str | None = None

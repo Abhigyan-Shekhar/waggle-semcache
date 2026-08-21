@@ -12,7 +12,7 @@ from typing import Any
 from ..models import CacheEntry
 from ..serialization import dumps, loads
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS schema_metadata (
@@ -32,6 +32,7 @@ CREATE TABLE IF NOT EXISTS cache_entries (
     updated_at TEXT NOT NULL,
     expires_at TEXT,
     context_hash TEXT,
+    invariant_hash TEXT,
     metadata_json TEXT NOT NULL DEFAULT '{}',
     hit_count INTEGER NOT NULL DEFAULT 0,
     last_accessed_at TEXT,
@@ -104,6 +105,9 @@ class SQLiteStorage:
             row = connection.execute("SELECT value FROM schema_metadata WHERE key='schema_version'").fetchone()
             if row is not None and int(row[0]) > SCHEMA_VERSION:
                 raise RuntimeError(f"Database schema {row[0]} is newer than supported schema {SCHEMA_VERSION}.")
+            columns = {column[1] for column in connection.execute("PRAGMA table_info(cache_entries)")}
+            if "invariant_hash" not in columns:
+                connection.execute("ALTER TABLE cache_entries ADD COLUMN invariant_hash TEXT")
             connection.execute(
                 "INSERT OR REPLACE INTO schema_metadata(key, value) VALUES ('schema_version', ?)",
                 (str(SCHEMA_VERSION),),
@@ -136,6 +140,7 @@ class SQLiteStorage:
             updated_at=_required_dt(row["updated_at"]),
             expires_at=_dt(row["expires_at"]),
             context_hash=row["context_hash"],
+            invariant_hash=row["invariant_hash"],
             metadata=loads(row["metadata_json"]),
             hit_count=row["hit_count"],
             last_accessed_at=_dt(row["last_accessed_at"]),
@@ -163,6 +168,7 @@ class SQLiteStorage:
             entry.updated_at.isoformat(),
             entry.expires_at.isoformat() if entry.expires_at else None,
             entry.context_hash,
+            entry.invariant_hash,
             dumps(entry.metadata),
             entry.hit_count,
             entry.last_accessed_at.isoformat() if entry.last_accessed_at else None,
@@ -200,7 +206,12 @@ class SQLiteStorage:
         with self._write_lock, self.connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             connection.executemany(
-                """INSERT INTO cache_entries VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                """INSERT INTO cache_entries (
+                       id, key, normalized_key, value_json, embedding, embedding_dim,
+                       embedding_model, namespace, created_at, updated_at, expires_at,
+                       context_hash, invariant_hash, metadata_json, hit_count,
+                       last_accessed_at, invalidated, provider, model, entry_schema_version
+                   ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 entry_values,
             )
             connection.executemany(

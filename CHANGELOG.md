@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Add application-defined cacheability policies and hashed structured reuse invariants.
+- Add inspectable policy bypass and invariant-mismatch results across sync, async, batch, and decorator APIs.
+- Migrate SQLite databases to schema v3 with a separate invariant fingerprint.
 - Add exact-versus-semantic-versus-verified policy evaluation with per-domain and risk-weighted error metrics.
 - Add a 63-case adversarial semantic-cache fixture and a measured policy report.
 - Harden the deterministic verifier against numeric word changes and conflicting operational or transformation modifiers.
