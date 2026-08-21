@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Add a dependency-free sync/async OpenAI-compatible chat-completions adapter.
+- Isolate provider, model, history, tools, response format, and generation settings in chat cache identity.
+- Pass streaming through uncached and use exact hashed keys for non-text and multimodal messages.
 - Add application-defined cacheability policies and hashed structured reuse invariants.
 - Add inspectable policy bypass and invariant-mismatch results across sync, async, batch, and decorator APIs.
 - Migrate SQLite databases to schema v3 with a separate invariant fingerprint.
