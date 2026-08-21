@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import importlib
 import json
 import os
 import threading
@@ -39,8 +40,8 @@ class HNSWVectorIndex:
         m: int = 16,
     ) -> None:
         try:
-            import hnswlib
-            import numpy
+            hnswlib = importlib.import_module("hnswlib")
+            numpy = importlib.import_module("numpy")
         except ImportError as exc:
             raise RuntimeError(
                 "The HNSW backend requires optional dependencies. Install it with `pip install semcache[ann]`."

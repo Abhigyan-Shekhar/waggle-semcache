@@ -135,6 +135,7 @@ semcache -d ./cache.db rebuild-index
 semcache -d ./cache.db doctor
 semcache -d ./cache.db --index-backend hnsw rebuild-index
 semcache -d ./cache.db benchmark-thresholds benchmarks/paraphrases.json
+semcache -d ./cache.db evaluate-policies benchmarks/policy_cases.json --thresholds 0.80 0.85 0.90
 ```
 
 ## Storage, privacy, and recovery
@@ -150,9 +151,9 @@ python benchmarks/benchmark.py --entries 1000
 python benchmarks/thresholds.py benchmarks/paraphrases.json
 ```
 
-The scripts report measurements from the current machine. This README intentionally contains no invented performance numbers. See [benchmark methodology](docs/benchmarks.md), [threshold and exact-index calibration](benchmarks/results-2026-08-09.md), and [transactional batching with persistent HNSW](benchmarks/results-2026-08-21-ann.md).
+The scripts report measurements from the current machine. This README intentionally contains no invented performance numbers. See [benchmark methodology](docs/benchmarks.md), [threshold and exact-index calibration](benchmarks/results-2026-08-09.md), [transactional batching with persistent HNSW](benchmarks/results-2026-08-21-ann.md), and the [multi-domain cache-policy evaluation](benchmarks/results-2026-08-21-policy.md).
 
-The default threshold is `0.85`. It is a conservative baseline selected from the repository's labeled MiniLM evaluation, not a universal optimum. Run `benchmark-thresholds` on your own workload before production use; context fingerprints and metadata remain mandatory for dynamic or operationally sensitive results.
+The default threshold is `0.85`. It is a conservative baseline selected from the repository's labeled MiniLM evaluation, not a universal optimum. On the repository's 63-case adversarial fixture, raw semantic matching at that threshold produced 13 unsafe hits; verifier-gated matching produced zero, while recall fell to 40.9%. This result is a regression target, not a production guarantee. Run `evaluate-policies` on your own workload; context fingerprints and metadata remain mandatory for dynamic or operationally sensitive results.
 
 ## Development
 

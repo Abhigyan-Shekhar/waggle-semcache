@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from .cache import SemanticCache
-from .evaluation import LabeledPair, evaluate_thresholds
+from .evaluation import LabeledPair, evaluate_policies, evaluate_thresholds, standard_policies
 from .index import HNSWVectorIndex
 from .storage import SCHEMA_VERSION
 from .verifier import DeterministicVerifier
@@ -19,6 +19,22 @@ def _cache(args: argparse.Namespace) -> SemanticCache:
 
 def _print(value: Any) -> None:
     print(json.dumps(value, indent=2, default=str, sort_keys=True))
+
+
+def _load_pairs(path: Path) -> list[LabeledPair]:
+    raw_pairs = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(raw_pairs, list):
+        raise ValueError("Evaluation datasets must contain a JSON array.")
+    return [
+        LabeledPair(
+            left=str(row["left"]),
+            right=str(row["right"]),
+            reusable=bool(row["reusable"]),
+            domain=str(row.get("domain", "default")),
+            risk_weight=float(row.get("risk_weight", 1.0)),
+        )
+        for row in raw_pairs
+    ]
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -44,6 +60,11 @@ def build_parser() -> argparse.ArgumentParser:
     threshold_parser.add_argument(
         "--raw", action="store_true", help="Evaluate vector similarity without safety verifier"
     )
+    policy_parser = subparsers.add_parser(
+        "evaluate-policies", help="Compare exact, semantic, and verified cache-decision policies"
+    )
+    policy_parser.add_argument("dataset", type=Path)
+    policy_parser.add_argument("--thresholds", nargs="+", type=float, default=[0.80, 0.85, 0.90, 0.92, 0.95])
     return parser
 
 
@@ -84,10 +105,13 @@ def main(argv: list[str] | None = None) -> int:
             report["ann_index"] = cache.index.status()
         _print(report)
     elif args.command == "benchmark-thresholds":
-        raw_pairs = json.loads(args.dataset.read_text(encoding="utf-8"))
-        pairs = [LabeledPair(left=row["left"], right=row["right"], reusable=bool(row["reusable"])) for row in raw_pairs]
+        pairs = _load_pairs(args.dataset)
         candidate_filter = None if args.raw else DeterministicVerifier.text_compatible
         _print(evaluate_thresholds(pairs, args.thresholds, cache.embedding_provider, candidate_filter))
+    elif args.command == "evaluate-policies":
+        pairs = _load_pairs(args.dataset)
+        policies = standard_policies(args.thresholds, DeterministicVerifier.text_compatible)
+        _print([report.as_dict() for report in evaluate_policies(pairs, policies, cache.embedding_provider)])
     return 0
 
 

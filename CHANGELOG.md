@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Add exact-versus-semantic-versus-verified policy evaluation with per-domain and risk-weighted error metrics.
+- Add a 63-case adversarial semantic-cache fixture and a measured policy report.
+- Harden the deterministic verifier against numeric word changes and conflicting operational or transformation modifiers.
+
 ## 0.2.0 — 2026-08-21
 
 - Add transactional, batch-embedding `set_many` and `aset_many` APIs.

@@ -40,8 +40,35 @@ class DeterministicVerifier:
         "grants": "grant",
         "implemented": "implement",
         "implements": "implement",
+        "formally": "formal",
+        "casually": "casual",
         "revoked": "revoke",
         "revokes": "revoke",
+    }
+    _NUMBER_WORDS: ClassVar[dict[str, str]] = {
+        "zero": "0",
+        "one": "1",
+        "two": "2",
+        "three": "3",
+        "four": "4",
+        "five": "5",
+        "six": "6",
+        "seven": "7",
+        "eight": "8",
+        "nine": "9",
+        "ten": "10",
+        "eleven": "11",
+        "twelve": "12",
+        "thirteen": "13",
+        "fourteen": "14",
+        "fifteen": "15",
+        "sixteen": "16",
+        "seventeen": "17",
+        "eighteen": "18",
+        "nineteen": "19",
+        "twenty": "20",
+        "hundred": "100",
+        "thousand": "1000",
     }
     _ENTITY_STOP = frozenset(
         {
@@ -78,6 +105,10 @@ class DeterministicVerifier:
         frozenset({"grant", "revoke"}),
         frozenset({"book", "cancel"}),
         frozenset({"create", "delete"}),
+        frozenset({"start", "stop"}),
+        frozenset({"approve", "reject"}),
+        frozenset({"run", "rollback"}),
+        frozenset({"formal", "casual"}),
         frozenset({"spanish", "french", "german", "italian", "english"}),
         frozenset(
             {
@@ -106,8 +137,12 @@ class DeterministicVerifier:
         left = {cls._TOKEN_ALIASES.get(token, token) for token in cls._TOKEN_RE.findall(query.casefold())}
         right = {cls._TOKEN_ALIASES.get(token, token) for token in cls._TOKEN_RE.findall(candidate_key.casefold())}
 
-        left_numbers = set(cls._NUMBER_RE.findall(query))
-        right_numbers = set(cls._NUMBER_RE.findall(candidate_key))
+        left_numbers = set(cls._NUMBER_RE.findall(query)) | {
+            cls._NUMBER_WORDS[token] for token in left if token in cls._NUMBER_WORDS
+        }
+        right_numbers = set(cls._NUMBER_RE.findall(candidate_key)) | {
+            cls._NUMBER_WORDS[token] for token in right if token in cls._NUMBER_WORDS
+        }
         if left_numbers and right_numbers and left_numbers != right_numbers:
             return False
         if ({"version", "commit"} & (left | right)) and left_numbers != right_numbers:

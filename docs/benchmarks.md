@@ -4,8 +4,12 @@
 
 `thresholds.py` reads labeled query/candidate pairs and reports precision, recall, and false hits for each threshold. The included dataset is deliberately small and serves as a smoke fixture, not a universal calibration set. Tune thresholds on examples from the actual application, especially hard negatives where wording is close but reusable output differs.
 
+`semcache evaluate-policies` compares normalized exact matching, raw semantic thresholds, and verifier-gated semantic matching over one dataset. Policy datasets may include a `domain` and non-negative `risk_weight` per pair. Reports include hit rate, precision, recall, F1, false-hit and false-miss rates, weighted error costs, per-domain metrics, and the individual erroneous decisions. Use false hits as the primary safety signal; a high cache hit rate is not evidence of correct reuse.
+
 Do not compare end-to-end MiniLM timings against deterministic test-embedding timings. Do not publish measurements without identifying whether model loading and embedding generation are included.
 
 The first measured local report is [results-2026-08-09.md](../benchmarks/results-2026-08-09.md). It records both raw-vector and verifier-aware threshold results, plus 1K/10K/100K scale measurements.
 
 The [batch and ANN report](../benchmarks/results-2026-08-21-ann.md) measures transactional `set_many` and the optional persistent HNSW backend at 10K and 100K entries.
+
+The [cache-policy report](../benchmarks/results-2026-08-21-policy.md) compares exact, raw semantic, and verified policies on a 63-case, multi-domain adversarial fixture. It records the safety/recall tradeoff and the remaining policy gaps rather than claiming a universal threshold.
