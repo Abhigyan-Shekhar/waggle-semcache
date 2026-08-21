@@ -94,25 +94,25 @@ Policies may also be supplied per call or decorator with `policy=...`. An explic
 
 ## OpenAI-compatible integration
 
-Bring the provider client configured by your application; SemCache adds no OpenAI SDK dependency:
+Bring the provider client configured by your application; the base SemCache installation adds no OpenAI SDK dependency:
 
 ```python
 from openai import OpenAI
 
 from semcache import SemanticCache
-from semcache.integrations.openai import OpenAIChatCache
+from semcache.integrations.openai import wrap_openai
 
 client = OpenAI()
-chat = OpenAIChatCache(SemanticCache("./cache.db"), client.chat.completions)
+client = wrap_openai(client, SemanticCache("./cache.db"))
 
-response = chat.create(
+response = client.chat.completions.create(
     model="gpt-4.1-mini",
     messages=[{"role": "user", "content": "Explain gradient descent"}],
     temperature=0,
 )
 ```
 
-The adapter fingerprints the model, conversation history, tools, response format, and generation parameters while using the final text user message for semantic matching. Non-streaming calls return stable JSON dictionaries. Multimodal requests fall back to exact hashed keys and streaming passes through uncached. See the [OpenAI-compatible integration guide](docs/openai-compatible.md).
+Existing call sites keep the same `client.chat.completions.create(...)` and `client.responses.create(...)` paths and receive native SDK objects on misses and hits. The wrapper fingerprints the model, conversation history, tools, response format, and generation parameters while using the final text user input for semantic matching. Multimodal requests fall back to exact hashed keys and streaming passes through uncached. See the [OpenAI-compatible integration guide](docs/openai-compatible.md).
 
 ## API
 

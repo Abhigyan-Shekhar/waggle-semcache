@@ -25,3 +25,12 @@ jobs:
           python-version: "3.12"
       - run: python -m pip install -e '.[dev,ann]'
       - run: pytest tests/test_hnsw_index.py tests/test_set_many.py tests/test_vector_index.py tests/test_migrations.py
+  openai:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -e '.[dev,openai]'
+      - run: pytest tests/test_openai_integration.py tests/test_openai_proxy.py tests/integration/test_openai_sdk.py

@@ -1,18 +1,24 @@
 # OpenAI-compatible chat integration
 
-`OpenAIChatCache` adapts an application's existing `chat.completions` resource. SemCache does not install, configure, or own the provider client, so the same adapter can be used with OpenAI, Azure OpenAI, OpenRouter, or another compatible SDK endpoint.
+`wrap_openai` adds caching to an application's existing client without changing the normal call path. SemCache does not configure or own the provider client, so the same integration can be used with OpenAI, Azure OpenAI, OpenRouter, or another compatible SDK endpoint.
+
+Install the OpenAI SDK with SemCache when the application does not already provide it:
+
+```bash
+pip install 'semcache[openai]'
+```
 
 ```python
 from openai import OpenAI
 
 from semcache import SemanticCache
-from semcache.integrations.openai import OpenAIChatCache
+from semcache.integrations.openai import wrap_openai
 
-client = OpenAI()  # Configured by the application.
 cache = SemanticCache("./cache.db")
-chat = OpenAIChatCache(cache, client.chat.completions, provider_id="openai")
+provider_client = OpenAI()
+client = wrap_openai(provider_client, cache, provider_id="openai")
 
-response = chat.create(
+response = client.chat.completions.create(
     model="gpt-4.1-mini",
     messages=[
         {"role": "system", "content": "Answer concisely."},
@@ -20,27 +26,54 @@ response = chat.create(
     ],
     temperature=0,
 )
-print(response["choices"][0]["message"]["content"])
+print(response.choices[0].message.content)
 ```
 
-Non-streaming calls always return plain JSON-compatible dictionaries. Provider response objects are converted with `model_dump(mode="json")`, `to_dict()`, dataclass conversion, or mapping conversion before storage. An unsupported response fails without creating a cache entry.
+The wrapper preserves the client's static type for type checkers and IDE completion. At runtime it delegates the client surface while intercepting non-streaming `chat.completions.create` and `responses.create`. Official OpenAI `ChatCompletion` and `Response` objects are serialized for storage and reconstructed on cache hits, including after process restarts. Async clients retain async `create` methods.
 
-Use `create_result()` to inspect cache provenance:
+These APIs pass through to the original client without caching:
+
+- top-level resources other than `responses.create`;
+- `chat.completions.parse` and `.stream`;
+- `with_raw_response` and `with_streaming_response`;
+- streaming `create(stream=True)` calls; and
+- client configuration, `with_options`, `copy`, `close`, and context-manager lifecycle.
+
+Use `unwrap_openai(client)` when a library boundary explicitly needs the underlying provider instance.
+
+The modern Responses API uses the same unchanged call path:
 
 ```python
-result = chat.create_result(model="gpt-4.1-mini", messages=messages)
+response = client.responses.create(
+    model="gpt-5.5",
+    input="Explain gradient descent",
+)
+print(response.output_text)
+```
+
+## Explicit JSON adapter
+
+`OpenAIChatCache` remains available when an application wants provider-independent JSON dictionaries and SemCache provenance instead of transparent native responses. Use `create_result()` to inspect the decision:
+
+```python
+from semcache.integrations.openai import OpenAIChatCache
+
+chat_cache = OpenAIChatCache(cache, provider_client.chat.completions)
+result = chat_cache.create_result(model="gpt-4.1-mini", messages=messages)
 print(result.hit, result.match_type, result.similarity, result.reason)
 response = result.value
 ```
+
+The explicit adapter converts provider responses with `model_dump(mode="json")`, `to_dict()`, dataclass conversion, or mapping conversion. An unsupported response fails without creating a cache entry.
 
 For an async provider client:
 
 ```python
 from openai import AsyncOpenAI
 
-client = AsyncOpenAI()
-chat = OpenAIChatCache(cache, client.chat.completions)
-response = await chat.acreate(model="gpt-4.1-mini", messages=messages)
+provider_client = AsyncOpenAI()
+client = wrap_openai(provider_client, cache)
+response = await client.chat.completions.create(model="gpt-4.1-mini", messages=messages)
 ```
 
 ## Cache identity and safety
@@ -61,9 +94,9 @@ Multimodal requests and requests without a string user message use a SHA-256 exa
 Use a distinct `provider_id` when two endpoints might expose the same model name:
 
 ```python
-chat = OpenAIChatCache(
+client = wrap_openai(
+    provider_client,
     cache,
-    client.chat.completions,
     provider_id="azure:customer-support-production",
     namespace="support.chat",
     ttl=3600,
@@ -74,3 +107,4 @@ chat = OpenAIChatCache(
 
 The optional policy uses the same application cacheability and structured-invariant mechanism as the core API. Policy bypasses call the provider normally without reading or writing the cache.
 
+For the official OpenAI and Azure OpenAI clients, SemCache discovers the SDK `ChatCompletion` and `Response` types automatically. For another compatible SDK, use `response_type` / `response_decoder` for Chat Completions and `responses_response_type` / `responses_response_decoder` for Responses. Without a reconstruction contract, the wrapper learns the response type after its first provider call; a cold cache hit raises an actionable error rather than silently returning the wrong type.

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Add `wrap_openai` as a drop-in sync/async client proxy that preserves native completion response types.
+- Cache both Chat Completions and Responses API calls through their unchanged SDK paths.
+- Preserve the original client type for static analysis and delegate non-cached resources, helpers, configuration, and lifecycle APIs.
+- Add an optional `semcache[openai]` extra and compatibility tests against the official SDK without network calls.
 - Add a dependency-free sync/async OpenAI-compatible chat-completions adapter.
 - Isolate provider, model, history, tools, response format, and generation settings in chat cache identity.
 - Pass streaming through uncached and use exact hashed keys for non-text and multimodal messages.
