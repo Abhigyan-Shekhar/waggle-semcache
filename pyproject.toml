@@ -24,6 +24,7 @@ dependencies = ["sentence-transformers>=2.6"]
 ann = ["hnswlib>=0.8", "numpy>=1.26"]
 cli = ["rich>=13"]
 langchain = ["langchain-core>=0.3"]
+litellm = ["litellm>=1.60"]
 openai = ["openai>=1.0"]
 dev = ["pytest>=8", "pytest-asyncio>=0.23", "ruff>=0.5", "mypy>=1.10"]
 

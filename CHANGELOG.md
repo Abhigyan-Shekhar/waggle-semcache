@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Add a native LiteLLM semantic-cache backend and one-call global setup for unchanged `completion`/`acompletion` usage.
+- Preserve LiteLLM `ModelResponse` values while isolating provider/model settings and conversation history.
+- Add an optional `semcache[litellm]` extra, real no-network LiteLLM tests, documentation, and dedicated CI coverage.
 - Add a native sync/async LangChain `BaseCache` adapter for unchanged global or per-model integration.
 - Preserve LangChain generation types with JSON serialization and fingerprint LLM configuration instead of storing it raw.
 - Add an optional `semcache[langchain]` extra and real `langchain-core` compatibility tests.

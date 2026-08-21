@@ -134,6 +134,26 @@ answer = model.invoke("Explain gradient descent")
 
 The adapter implements `BaseCache` sync and async methods, preserves native `Generation` and `ChatGeneration` values, and fingerprints the complete LangChain model configuration as a strict reuse boundary. It also accepts per-integration namespaces, TTLs, thresholds, exact-only mode, and cache policies. See the [LangChain integration guide](docs/langchain.md).
 
+## LiteLLM integration
+
+Enable SemCache once, then keep existing LiteLLM completion calls unchanged:
+
+```bash
+pip install 'semcache[litellm]'
+```
+
+```python
+import litellm
+
+from semcache import SemanticCache
+from semcache.integrations.litellm import enable_litellm
+
+enable_litellm(SemanticCache("./cache.db"))
+response = litellm.completion(model="openai/gpt-4.1-mini", messages=[...])
+```
+
+The native backend supports `completion()` and `acompletion()`, preserves LiteLLM `ModelResponse` objects, and isolates provider/model parameters and conversation history while matching the final text user message semantically. See the [LiteLLM integration guide](docs/litellm.md).
+
 ## API
 
 ```python

@@ -49,3 +49,18 @@ jobs:
       - if: matrix.langchain-core != 'latest'
         run: python -m pip install -e '.[dev]' 'langchain-core==${{ matrix.langchain-core }}'
       - run: pytest tests/integration/test_langchain.py
+  litellm:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        litellm: ["1.60.0", "latest"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - if: matrix.litellm == 'latest'
+        run: python -m pip install -e '.[dev,litellm]'
+      - if: matrix.litellm != 'latest'
+        run: python -m pip install -e '.[dev]' 'litellm==${{ matrix.litellm }}' 'openai<2'
+      - run: pytest tests/integration/test_litellm.py
