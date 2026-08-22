@@ -73,8 +73,8 @@ def test_evaluate_policies_cli_supports_domains_and_risk(tmp_path, capsys, monke
         json.dumps(
             [
                 {
-                    "left": "Enable production logging",
-                    "right": "Disable production logging",
+                    "left": "Use deployment version 1",
+                    "right": "Use deployment version 2",
                     "reusable": False,
                     "domain": "operations",
                     "risk_weight": 5,

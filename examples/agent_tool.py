@@ -1,6 +1,11 @@
 from semcache import SemanticCache
+from semcache.embeddings import LocalEmbeddingProvider
 
-cache = SemanticCache("./cache.db", context_fields=["repo_commit"])
+cache = SemanticCache(
+    "./cache.db",
+    embedding_provider=LocalEmbeddingProvider(),
+    context_fields=["repo_commit"],
+)
 task = "find database write paths"
 commit_hash = "abc123"
 

@@ -1,6 +1,11 @@
 from semcache import SemanticCache
+from semcache.embeddings import LocalEmbeddingProvider
 
-cache = SemanticCache("./cache.db", context_fields=["docs_version", "model"])
+cache = SemanticCache(
+    "./cache.db",
+    embedding_provider=LocalEmbeddingProvider(),
+    context_fields=["docs_version", "model"],
+)
 docs_version = "v13"
 model_name = "local-rag-v2"
 user_question = "How do I reset my password?"

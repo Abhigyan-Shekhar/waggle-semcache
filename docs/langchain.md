@@ -5,16 +5,17 @@ the global LLM cache and existing `invoke` and `ainvoke` call sites can remain
 unchanged.
 
 ```bash
-pip install 'semcache[langchain]'
+pip install 'waggle-semcache[langchain,local]'
 ```
 
 ```python
 from langchain_core.globals import set_llm_cache
 
 from semcache import SemanticCache
+from semcache.embeddings import LocalEmbeddingProvider
 from semcache.integrations.langchain import SemCacheLangChainCache
 
-cache = SemanticCache("./cache.db")
+cache = SemanticCache("./cache.db", embedding_provider=LocalEmbeddingProvider())
 set_llm_cache(SemCacheLangChainCache(cache))
 
 # Existing LangChain model code needs no cache-specific wrapper.

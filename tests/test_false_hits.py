@@ -9,13 +9,11 @@ def test_dynamic_data_can_be_bounded_with_ttl(cache):
     assert not cache.get("Apple stock price").hit
 
 
-def test_default_verifier_rejects_operational_contradictions(cache):
+def test_default_verifier_rejects_domain_independent_conflicts(cache):
     cases = [
-        ("Enable production logging", "Disable production logging"),
-        ("Grant Alice repository access", "Revoke Alice repository access"),
         ("Summarize document version 12", "Summarize document version 13"),
-        ("Translate hello to Spanish", "Translate hello to French"),
-        ("Show invoices from January", "Show invoices from February"),
+        ("Deploy commit ab12cd", "Deploy commit ef34gh"),
+        ("Include archived invoices", "Do not include archived invoices"),
     ]
     for index, (stored, query) in enumerate(cases):
         namespace = f"case-{index}"

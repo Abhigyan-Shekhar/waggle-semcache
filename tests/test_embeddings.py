@@ -17,10 +17,17 @@ class BadEmbeddings:
         return []
 
 
-def test_embedding_models_never_mix(cache, tmp_path):
+def test_exact_lookup_is_independent_of_embedding_model(cache, tmp_path):
     cache.set("x", 1)
     changed = SemanticCache(cache.storage.path, embedding_provider=ChangedEmbeddings())
-    assert not changed.get("x").hit
+    result = changed.get("x")
+    assert result.hit and result.match_type == "exact"
+
+
+def test_embedding_models_never_mix_for_semantic_lookup(cache, tmp_path):
+    cache.set("describe sqlite", 1)
+    changed = SemanticCache(cache.storage.path, embedding_provider=ChangedEmbeddings())
+    assert not changed.get("explain sqlite").hit
 
 
 def test_bad_embedding_contract_is_rejected(tmp_path):

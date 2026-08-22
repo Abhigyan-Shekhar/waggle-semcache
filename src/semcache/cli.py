@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from .cache import SemanticCache
+from .embeddings import LocalEmbeddingProvider
 from .evaluation import LabeledPair, evaluate_policies, evaluate_thresholds, standard_policies
 from .index import HNSWVectorIndex
 from .storage import SCHEMA_VERSION
@@ -19,6 +20,10 @@ def _cache(args: argparse.Namespace) -> SemanticCache:
 
 def _print(value: Any) -> None:
     print(json.dumps(value, indent=2, default=str, sort_keys=True))
+
+
+def _evaluation_provider(cache: SemanticCache) -> Any:
+    return cache.embedding_provider or LocalEmbeddingProvider()
 
 
 def _load_pairs(path: Path) -> list[LabeledPair]:
@@ -54,6 +59,7 @@ def build_parser() -> argparse.ArgumentParser:
     clear_parser = subparsers.add_parser("clear")
     clear_parser.add_argument("--namespace")
     subparsers.add_parser("clear-expired")
+    subparsers.add_parser("vacuum")
     subparsers.add_parser("rebuild-index")
     subparsers.add_parser("doctor")
     threshold_parser = subparsers.add_parser("benchmark-thresholds")
@@ -93,6 +99,8 @@ def main(argv: list[str] | None = None) -> int:
         _print({"deleted": cache.clear(namespace=args.namespace)})
     elif args.command == "clear-expired":
         _print({"deleted": cache.clear_expired()})
+    elif args.command == "vacuum":
+        _print({"database_size_bytes": cache.vacuum()})
     elif args.command == "rebuild-index":
         _print(cache.rebuild_index())
     elif args.command == "doctor":
@@ -100,7 +108,8 @@ def main(argv: list[str] | None = None) -> int:
             "database": str(cache.storage.path),
             "integrity": cache.storage.integrity(),
             "schema_version": SCHEMA_VERSION,
-            "embedding_model": cache.embedding_provider.model_id,
+            "embedding_model": cache.embedding_provider.model_id if cache.embedding_provider is not None else None,
+            "semantic_enabled": cache.semantic_enabled,
             "index_backend": cache.index_backend,
             "index": cache.storage.index_status(),
         }
@@ -109,12 +118,14 @@ def main(argv: list[str] | None = None) -> int:
         _print(report)
     elif args.command == "benchmark-thresholds":
         pairs = _load_pairs(args.dataset)
+        embedding_provider = _evaluation_provider(cache)
         candidate_filter = None if args.raw else DeterministicVerifier.text_compatible
-        _print(evaluate_thresholds(pairs, args.thresholds, cache.embedding_provider, candidate_filter))
+        _print(evaluate_thresholds(pairs, args.thresholds, embedding_provider, candidate_filter))
     elif args.command == "evaluate-policies":
         pairs = _load_pairs(args.dataset)
+        embedding_provider = _evaluation_provider(cache)
         policies = standard_policies(args.thresholds, DeterministicVerifier.text_compatible)
-        _print([report.as_dict() for report in evaluate_policies(pairs, policies, cache.embedding_provider)])
+        _print([report.as_dict() for report in evaluate_policies(pairs, policies, embedding_provider)])
     return 0
 
 

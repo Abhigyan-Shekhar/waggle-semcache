@@ -36,7 +36,7 @@ class LocalEmbeddingProvider:
                     except ImportError as exc:
                         raise RuntimeError(
                             "Local semantic matching requires sentence-transformers. "
-                            "Install semcache with `pip install semcache[local]`, or pass a custom embedding_provider."
+                            "Install SemCache by Waggle with `pip install waggle-semcache[local]`, or pass a custom embedding_provider."
                         ) from exc
                     self._model = SentenceTransformer(self.model_name, device=self.device, revision=self.revision)
         return self._model

@@ -13,8 +13,8 @@ class CacheEntry:
     key: str
     normalized_key: str
     value: Any
-    embedding: list[float]
-    embedding_model: str
+    embedding: list[float] | None
+    embedding_model: str | None
     namespace: str
     created_at: datetime
     updated_at: datetime

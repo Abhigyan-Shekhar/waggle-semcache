@@ -8,5 +8,6 @@ def test_expired_values_never_hit(cache):
 def test_clear_expired(cache):
     cache.set("old", 1, ttl=0)
     cache.set("fresh", 2)
-    assert cache.clear_expired() == 1
+    # Inserts purge expired rows before enforcing storage capacity.
+    assert cache.clear_expired() == 0
     assert cache.stats()["entries"] == 1

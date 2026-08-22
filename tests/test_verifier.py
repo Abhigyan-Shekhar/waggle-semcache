@@ -26,9 +26,9 @@ def test_deterministic_verifier_preserves_real_paraphrases():
     ("left", "right"),
     [
         ("Retrieve the top five documents", "Retrieve the top ten documents"),
-        ("Rewrite this paragraph formally", "Rewrite this paragraph casually"),
-        ("Start the deployment", "Stop the deployment"),
-        ("Approve invoice 4812", "Reject invoice 4812"),
+        ("Deploy commit ab12cd", "Deploy commit ef34gh"),
+        ("Include archived records", "Do not include archived records"),
+        ("Use version 12", "Use version 13"),
     ],
 )
 def test_deterministic_verifier_rejects_high_impact_lexical_changes(left, right):

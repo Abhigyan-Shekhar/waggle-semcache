@@ -5,16 +5,17 @@
 Install the OpenAI SDK with SemCache when the application does not already provide it:
 
 ```bash
-pip install 'semcache[openai]'
+pip install 'waggle-semcache[openai,local]'
 ```
 
 ```python
 from openai import OpenAI
 
 from semcache import SemanticCache
+from semcache.embeddings import LocalEmbeddingProvider
 from semcache.integrations.openai import wrap_openai
 
-cache = SemanticCache("./cache.db")
+cache = SemanticCache("./cache.db", embedding_provider=LocalEmbeddingProvider())
 provider_client = OpenAI()
 client = wrap_openai(provider_client, cache, provider_id="openai")
 

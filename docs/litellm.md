@@ -4,16 +4,18 @@ SemCache implements LiteLLM's native cache-backend interface. Enable it once and
 existing synchronous and asynchronous completion call sites remain unchanged.
 
 ```bash
-pip install 'semcache[litellm]'
+pip install 'waggle-semcache[litellm,local]'
 ```
 
 ```python
 import litellm
 
 from semcache import SemanticCache
+from semcache.embeddings import LocalEmbeddingProvider
 from semcache.integrations.litellm import enable_litellm
 
-enable_litellm(SemanticCache("./cache.db"))
+cache = SemanticCache("./cache.db", embedding_provider=LocalEmbeddingProvider())
+enable_litellm(cache)
 
 response = litellm.completion(
     model="openai/gpt-4.1-mini",
@@ -29,7 +31,7 @@ For applications that prefer explicit global assignment:
 ```python
 from semcache.integrations.litellm import make_litellm_cache
 
-litellm.cache = make_litellm_cache(SemanticCache("./cache.db"))
+litellm.cache = make_litellm_cache(cache)
 ```
 
 ## Identity and safety
@@ -49,7 +51,7 @@ persisted; SQLite contains their SHA-256 fingerprints.
 
 ```python
 enable_litellm(
-    SemanticCache("./cache.db"),
+    cache,
     namespace="support-agent",
     ttl=3600,
     threshold=0.90,

@@ -9,7 +9,7 @@ import uuid
 from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from ..models import CacheEntry
 
@@ -44,7 +44,7 @@ class HNSWVectorIndex:
             numpy = importlib.import_module("numpy")
         except ImportError as exc:
             raise RuntimeError(
-                "The HNSW backend requires optional dependencies. Install it with `pip install semcache[ann]`."
+                "The HNSW backend requires optional dependencies. Install it with `pip install waggle-semcache[ann]`."
             ) from exc
         self._hnswlib = hnswlib
         self._numpy = numpy
@@ -127,7 +127,10 @@ class HNSWVectorIndex:
     def _build_scope(
         self, namespace: str, embedding_model: str, entries: list[CacheEntry] | None = None
     ) -> _IndexState | None:
-        values = entries if entries is not None else self.storage.semantic_candidates(namespace, embedding_model)
+        candidates = entries if entries is not None else self.storage.semantic_candidates(namespace, embedding_model)
+        values = [
+            entry for entry in candidates if entry.embedding is not None and entry.embedding_model is not None
+        ]
         generation = self.storage.index_generation(namespace, embedding_model)
         if not values:
             self._states.pop((namespace, embedding_model), None)
@@ -135,7 +138,7 @@ class HNSWVectorIndex:
             binary_path.unlink(missing_ok=True)
             metadata_path.unlink(missing_ok=True)
             return None
-        dimensions = {len(entry.embedding) for entry in values}
+        dimensions = {len(cast(list[float], entry.embedding)) for entry in values}
         if len(dimensions) != 1:
             raise ValueError("Cannot build HNSW index: stored embeddings have inconsistent dimensions.")
         dimension = next(iter(dimensions))
@@ -162,7 +165,8 @@ class HNSWVectorIndex:
     def add(self, entries: list[CacheEntry]) -> None:
         grouped: dict[tuple[str, str], list[CacheEntry]] = defaultdict(list)
         for entry in entries:
-            grouped[(entry.namespace, entry.embedding_model)].append(entry)
+            if entry.embedding is not None and entry.embedding_model is not None:
+                grouped[(entry.namespace, entry.embedding_model)].append(entry)
         with self._lock:
             for (namespace, embedding_model), values in grouped.items():
                 generation = self.storage.index_generation(namespace, embedding_model)
@@ -171,7 +175,7 @@ class HNSWVectorIndex:
                 if (
                     state is None
                     or state.generation != generation - 1
-                    or any(len(entry.embedding) != state.dimension for entry in values)
+                    or any(len(cast(list[float], entry.embedding)) != state.dimension for entry in values)
                 ):
                     self._build_scope(namespace, embedding_model)
                     continue
@@ -204,11 +208,12 @@ class HNSWVectorIndex:
     def rebuild(self, entries: list[CacheEntry]) -> dict[str, int]:
         grouped: dict[tuple[str, str], list[CacheEntry]] = defaultdict(list)
         for entry in entries:
-            grouped[(entry.namespace, entry.embedding_model)].append(entry)
+            if entry.embedding is not None and entry.embedding_model is not None:
+                grouped[(entry.namespace, entry.embedding_model)].append(entry)
         with self._lock:
             for (namespace, embedding_model), values in grouped.items():
                 self._build_scope(namespace, embedding_model, values)
-        dimensions = {len(entry.embedding) for entry in entries}
+        dimensions = {len(entry.embedding) for entry in entries if entry.embedding is not None}
         if len(dimensions) > 1:
             raise ValueError("Cannot rebuild HNSW index: stored embeddings have inconsistent dimensions.")
         return {

@@ -23,12 +23,16 @@ class LocalVectorIndex:
     """
 
     def search(self, vector: list[float], entries: list[CacheEntry], top_k: int) -> list[tuple[CacheEntry, float]]:
-        ranked = [(entry, cosine_similarity(vector, entry.embedding)) for entry in entries]
+        ranked = [
+            (entry, cosine_similarity(vector, entry.embedding))
+            for entry in entries
+            if entry.embedding is not None
+        ]
         ranked.sort(key=lambda item: item[1], reverse=True)
         return ranked[:top_k]
 
     def rebuild(self, entries: list[CacheEntry]) -> dict[str, int]:
-        dimensions = {len(entry.embedding) for entry in entries}
+        dimensions = {len(entry.embedding) for entry in entries if entry.embedding is not None}
         if len(dimensions) > 1:
             raise ValueError("Cannot rebuild index: stored embeddings have inconsistent dimensions.")
         return {"entries": len(entries), "dimensions": next(iter(dimensions), 0)}

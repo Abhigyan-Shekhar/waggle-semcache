@@ -3,9 +3,9 @@ requires = ["hatchling>=1.25"]
 build-backend = "hatchling.build"
 
 [project]
-name = "semcache"
-version = "0.2.0"
-description = "SemCache by Waggle — local-first semantic caching for LLM, RAG, and agent workloads"
+name = "waggle-semcache"
+version = "0.4.0"
+description = "Waggle SemCache — local-first semantic caching for LLM, RAG, and agent workloads"
 readme = "README.md"
 requires-python = ">=3.11"
 license = {file = "LICENSE"}
@@ -18,7 +18,7 @@ classifiers = [
   "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
 ]
-dependencies = ["sentence-transformers>=2.6"]
+dependencies = []
 
 [project.urls]
 Homepage = "https://github.com/Abhigyan-Shekhar/semcache"
@@ -26,6 +26,7 @@ Repository = "https://github.com/Abhigyan-Shekhar/semcache"
 Waggle = "https://github.com/Abhigyan-Shekhar/Waggle-mcp"
 
 [project.optional-dependencies]
+local = ["sentence-transformers>=2.6"]
 ann = ["hnswlib>=0.8", "numpy>=1.26"]
 cli = ["rich>=13"]
 langchain = ["langchain-core>=0.3"]

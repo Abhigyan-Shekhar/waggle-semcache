@@ -15,16 +15,17 @@ Local semantic caching for LLMs, RAG pipelines, and AI agents.
 Reuse expensive AI computations when requests are semantically equivalent—without Redis, a vector database, an API key, or a cloud service.
 
 - Local-first and SQLite-backed
-- Exact and semantic matching
+- Exact caching in the dependency-free core; semantic matching through pluggable providers
 - Context-aware validation, TTLs, metadata, and invalidation
 - Sync and async APIs with duplicate-work coalescing
+- Atomic LRU/FIFO storage budgets and optional cross-process single-flight
 - Inspectable match decisions
 - No telemetry
 
 ## Quick start
 
 ```bash
-pip install semcache
+pip install waggle-semcache
 ```
 
 ```python
@@ -38,9 +39,44 @@ answer = cache.get_or_compute(
 )
 ```
 
-The first semantic operation lazily downloads the default `all-MiniLM-L6-v2` model. It then runs locally on CPU. Pass any object implementing `model_id` and `embed(list[str])` as `embedding_provider` to use another local model.
+The base package uses only the Python standard library and starts in exact-only mode. It does not install Torch, Transformers, an SDK, or a model. Exact entries do not contain vectors and are not reported as missing from the vector index.
 
-The bundled default is pinned to MiniLM revision `1110a243fdf4706b3f48f1d95db1a4f5529b4d41` so persisted vectors have reproducible identity. Custom unpinned models are explicitly stored with an `@unversioned` identity.
+For local semantic matching, install the optional provider and configure it explicitly:
+
+```bash
+pip install "waggle-semcache[local]"
+```
+
+```python
+from semcache import SemanticCache
+from semcache.embeddings import LocalEmbeddingProvider
+
+cache = SemanticCache(
+    "./cache.db",
+    embedding_provider=LocalEmbeddingProvider(),
+)
+```
+
+`LocalEmbeddingProvider` lazily downloads `all-MiniLM-L6-v2` on its first semantic operation and then runs locally on CPU. You can instead pass any object implementing `model_id` and `embed(list[str])` to use an embedding API, another local runtime, or an application-owned model.
+
+The bundled local provider is pinned to MiniLM revision `1110a243fdf4706b3f48f1d95db1a4f5529b4d41` so persisted vectors have reproducible identity. Custom unpinned models are explicitly stored with an `@unversioned` identity.
+
+When `semantic` is omitted, SemCache enables semantic lookup only when an embedding provider is configured. Passing `semantic=True` without a provider raises `MissingEmbeddingProviderError` instead of silently pretending to perform semantic matching.
+
+## Bounded local storage
+
+Production caches should not grow forever. Configure entry and/or logical-byte budgets directly on the cache:
+
+```python
+cache = SemanticCache(
+    "./cache.db",
+    max_entries=10_000,
+    max_size_mb=500,
+    eviction="lru",  # or "fifo"
+)
+```
+
+Every insertion purges expired and invalidated rows, commits the new entries, and evicts older live entries inside one short SQLite transaction. Atomic batches larger than the configured capacity raise `CacheCapacityError` without changing the cache. `stats()` reports logical `storage_bytes` and `evictions`; call `vacuum()` explicitly when physical SQLite page reclamation is required.
 
 ## Safe semantic reuse
 
@@ -75,6 +111,7 @@ Similarity cannot determine whether a workload is cacheable or which business fi
 
 ```python
 from semcache import CachePolicyDecision, CacheRequest, SemanticCache
+from semcache.embeddings import LocalEmbeddingProvider
 
 
 def support_policy(request: CacheRequest) -> CachePolicyDecision:
@@ -93,6 +130,7 @@ def support_policy(request: CacheRequest) -> CachePolicyDecision:
 
 cache = SemanticCache(
     "./cache.db",
+    embedding_provider=LocalEmbeddingProvider(),
     policy=support_policy,
     context_fields=("model",),
 )
@@ -110,10 +148,14 @@ Bring the provider client configured by your application; the base SemCache inst
 from openai import OpenAI
 
 from semcache import SemanticCache
+from semcache.embeddings import LocalEmbeddingProvider
 from semcache.integrations.openai import wrap_openai
 
 client = OpenAI()
-client = wrap_openai(client, SemanticCache("./cache.db"))
+client = wrap_openai(
+    client,
+    SemanticCache("./cache.db", embedding_provider=LocalEmbeddingProvider()),
+)
 
 response = client.chat.completions.create(
     model="gpt-4.1-mini",
@@ -129,16 +171,18 @@ Existing call sites keep the same `client.chat.completions.create(...)` and `cli
 Register SemCache through LangChain's native global cache hook; existing model calls do not change:
 
 ```bash
-pip install 'semcache[langchain]'
+pip install 'waggle-semcache[langchain,local]'
 ```
 
 ```python
 from langchain_core.globals import set_llm_cache
 
 from semcache import SemanticCache
+from semcache.embeddings import LocalEmbeddingProvider
 from semcache.integrations.langchain import SemCacheLangChainCache
 
-set_llm_cache(SemCacheLangChainCache(SemanticCache("./cache.db")))
+cache = SemanticCache("./cache.db", embedding_provider=LocalEmbeddingProvider())
+set_llm_cache(SemCacheLangChainCache(cache))
 answer = model.invoke("Explain gradient descent")
 ```
 
@@ -149,16 +193,18 @@ The adapter implements `BaseCache` sync and async methods, preserves native `Gen
 Enable SemCache once, then keep existing LiteLLM completion calls unchanged:
 
 ```bash
-pip install 'semcache[litellm]'
+pip install 'waggle-semcache[litellm,local]'
 ```
 
 ```python
 import litellm
 
 from semcache import SemanticCache
+from semcache.embeddings import LocalEmbeddingProvider
 from semcache.integrations.litellm import enable_litellm
 
-enable_litellm(SemanticCache("./cache.db"))
+cache = SemanticCache("./cache.db", embedding_provider=LocalEmbeddingProvider())
+enable_litellm(cache)
 response = litellm.completion(model="openai/gpt-4.1-mini", messages=[...])
 ```
 
@@ -178,6 +224,7 @@ cache.invalidate_where({"document_version": "v1"}, namespace="support")
 cache.clear(namespace="support")
 cache.clear_expired()
 cache.stats()
+cache.vacuum()
 ```
 
 `get()` always returns a `CacheResult`. `get_or_compute()` returns the cached/computed value by default; use `return_result=True` for provenance. Values and metadata must be JSON serializable. SemCache never uses pickle.
@@ -210,19 +257,35 @@ answer = await cache.aget_or_compute(
 
 Blocking SQLite and embedding work runs off the event loop. The awaited computation itself stays async. Concurrent identical misses are coalesced per process without holding a global lock during the slow call.
 
+For Gunicorn, multiprocessing, and other multi-worker deployments, opt into SQLite-backed leases:
+
+```python
+cache = SemanticCache(
+    "./cache.db",
+    cross_process_singleflight=True,
+    lease_ttl=60,
+)
+```
+
+Lease acquisition and renewal use short transactions; the expensive computation runs without a SQLite lock. Waiting workers recheck the cache, crashed owners are replaced after expiry, and a heartbeat protects long-running computations. Only identical scoped request keys are coalesced—semantic neighbors are never merged in flight.
+
 ### Large local indexes
 
 The default exact cosine backend is dependency-free and deterministic. For large namespaces, install the optional persistent HNSW backend:
 
 ```bash
-pip install 'semcache[ann]'
+pip install 'waggle-semcache[ann,local]'
 ```
 
 ```python
-cache = SemanticCache("./cache.db", index_backend="hnsw")
+cache = SemanticCache(
+    "./cache.db",
+    embedding_provider=LocalEmbeddingProvider(),
+    index_backend="hnsw",
+)
 ```
 
-HNSW files are stored beside the SQLite database, separately for each namespace and embedding model. SQLite remains the source of truth. Every HNSW file carries the corresponding SQLite generation and is rebuilt automatically when missing, stale, corrupt, or incompatible. Candidate similarities are recalculated exactly before safety validation.
+HNSW files are stored beside the SQLite database, separately for each namespace and embedding model. SQLite remains the source of truth. Every HNSW file carries the corresponding SQLite generation and is rebuilt automatically when missing, stale, corrupt, or incompatible. Candidate similarities are recalculated exactly. Hard compatibility filters run before ranking, and HNSW retrieval widens adaptively until a valid candidate is found, the scope is exhausted, or `max_semantic_candidates` is reached.
 
 ## Exact embedding cache vs semantic response cache
 
@@ -236,6 +299,7 @@ semcache -d ./cache.db namespaces
 semcache -d ./cache.db inspect "How does binary search work?" --namespace docs
 semcache -d ./cache.db clear --namespace support
 semcache -d ./cache.db clear-expired
+semcache -d ./cache.db vacuum
 semcache -d ./cache.db rebuild-index
 semcache -d ./cache.db doctor
 semcache -d ./cache.db --index-backend hnsw rebuild-index
@@ -258,7 +322,7 @@ python benchmarks/thresholds.py benchmarks/paraphrases.json
 
 The scripts report measurements from the current machine. This README intentionally contains no invented performance numbers. See [benchmark methodology](docs/benchmarks.md), [threshold and exact-index calibration](benchmarks/results-2026-08-09.md), [transactional batching with persistent HNSW](benchmarks/results-2026-08-21-ann.md), and the [multi-domain cache-policy evaluation](benchmarks/results-2026-08-21-policy.md).
 
-The default threshold is `0.85`. It is a conservative baseline selected from the repository's labeled MiniLM evaluation, not a universal optimum. On the repository's 63-case adversarial fixture, raw semantic matching at that threshold produced 13 unsafe hits; verifier-gated matching produced zero, while recall fell to 40.9%. This result is a regression target, not a production guarantee. Run `evaluate-policies` on your own workload; context fingerprints and metadata remain mandatory for dynamic or operationally sensitive results.
+The default threshold is `0.85`, not a universal optimum. The generic verifier is intentionally too small to encode domain correctness. Run `evaluate-policies` on your own workload and put cacheability rules, tenant boundaries, versions, languages, operations, and other business constraints in application policy or structured invariants.
 
 ## Development
 

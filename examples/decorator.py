@@ -1,6 +1,7 @@
 from semcache import SemanticCache
+from semcache.embeddings import LocalEmbeddingProvider
 
-cache = SemanticCache("./cache.db")
+cache = SemanticCache("./cache.db", embedding_provider=LocalEmbeddingProvider())
 
 
 def expensive_translation_call(text: str) -> str:

@@ -3,16 +3,19 @@ from __future__ import annotations
 import sqlite3
 import struct
 import threading
+import time
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from ..exceptions import CacheCapacityError
 from ..models import CacheEntry
 from ..serialization import dumps, loads
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
+_EXACT_ONLY_MODEL = "__semcache_exact_only__"
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS schema_metadata (
@@ -39,7 +42,8 @@ CREATE TABLE IF NOT EXISTS cache_entries (
     invalidated INTEGER NOT NULL DEFAULT 0,
     provider TEXT,
     model TEXT,
-    entry_schema_version INTEGER NOT NULL DEFAULT 1
+    entry_schema_version INTEGER NOT NULL DEFAULT 1,
+    entry_size_bytes INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_entries_exact
     ON cache_entries(namespace, normalized_key, embedding_model, invalidated);
@@ -67,9 +71,16 @@ CREATE TABLE IF NOT EXISTS cache_metrics (
     semantic_hits INTEGER NOT NULL DEFAULT 0,
     misses INTEGER NOT NULL DEFAULT 0,
     lookup_count INTEGER NOT NULL DEFAULT 0,
-    lookup_ms_total REAL NOT NULL DEFAULT 0
+    lookup_ms_total REAL NOT NULL DEFAULT 0,
+    evictions INTEGER NOT NULL DEFAULT 0
 );
 INSERT OR IGNORE INTO cache_metrics(id) VALUES (1);
+CREATE TABLE IF NOT EXISTS cache_leases (
+    key_hash TEXT PRIMARY KEY,
+    owner_id TEXT NOT NULL,
+    expires_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_cache_leases_expiry ON cache_leases(expires_at);
 """
 
 
@@ -96,9 +107,19 @@ def _decode_vector(blob: bytes, dimension: int) -> list[float]:
 
 
 class SQLiteStorage:
-    def __init__(self, path: str | Path) -> None:
+    def __init__(
+        self,
+        path: str | Path,
+        *,
+        max_entries: int | None = None,
+        max_size_bytes: int | None = None,
+        eviction: str = "lru",
+    ) -> None:
         self.path = Path(path).expanduser().resolve()
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.max_entries = max_entries
+        self.max_size_bytes = max_size_bytes
+        self.eviction = eviction
         self._write_lock = threading.RLock()
         with self.connect() as connection:
             connection.executescript(SCHEMA)
@@ -108,6 +129,20 @@ class SQLiteStorage:
             columns = {column[1] for column in connection.execute("PRAGMA table_info(cache_entries)")}
             if "invariant_hash" not in columns:
                 connection.execute("ALTER TABLE cache_entries ADD COLUMN invariant_hash TEXT")
+            if "entry_size_bytes" not in columns:
+                connection.execute(
+                    "ALTER TABLE cache_entries ADD COLUMN entry_size_bytes INTEGER NOT NULL DEFAULT 0"
+                )
+                connection.execute(
+                    """UPDATE cache_entries SET entry_size_bytes =
+                       length(CAST(id AS BLOB)) + length(CAST(key AS BLOB)) +
+                       length(CAST(normalized_key AS BLOB)) + length(CAST(value_json AS BLOB)) +
+                       length(embedding) * 2 + length(CAST(embedding_model AS BLOB)) * 2 +
+                       length(CAST(namespace AS BLOB)) * 2 + length(CAST(metadata_json AS BLOB)) + 64"""
+                )
+            metric_columns = {column[1] for column in connection.execute("PRAGMA table_info(cache_metrics)")}
+            if "evictions" not in metric_columns:
+                connection.execute("ALTER TABLE cache_metrics ADD COLUMN evictions INTEGER NOT NULL DEFAULT 0")
             connection.execute(
                 "INSERT OR REPLACE INTO schema_metadata(key, value) VALUES ('schema_version', ?)",
                 (str(SCHEMA_VERSION),),
@@ -117,9 +152,9 @@ class SQLiteStorage:
     def connect(self) -> Iterator[sqlite3.Connection]:
         connection = sqlite3.connect(self.path, timeout=30, isolation_level=None)
         connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA busy_timeout=30000")
         connection.execute("PRAGMA journal_mode=WAL")
         connection.execute("PRAGMA synchronous=NORMAL")
-        connection.execute("PRAGMA busy_timeout=30000")
         connection.execute("PRAGMA foreign_keys=ON")
         try:
             yield connection
@@ -128,13 +163,15 @@ class SQLiteStorage:
 
     @staticmethod
     def _entry(row: sqlite3.Row) -> CacheEntry:
+        embedding_dim = int(row["embedding_dim"])
+        exact_only = embedding_dim == 0 and row["embedding_model"] == _EXACT_ONLY_MODEL
         return CacheEntry(
             id=row["id"],
             key=row["key"],
             normalized_key=row["normalized_key"],
             value=loads(row["value_json"]),
-            embedding=_decode_vector(row["embedding"], row["embedding_dim"]),
-            embedding_model=row["embedding_model"],
+            embedding=None if exact_only else _decode_vector(row["embedding"], embedding_dim),
+            embedding_model=None if exact_only else row["embedding_model"],
             namespace=row["namespace"],
             created_at=_required_dt(row["created_at"]),
             updated_at=_required_dt(row["updated_at"]),
@@ -154,15 +191,27 @@ class SQLiteStorage:
         self.insert_many([entry])
 
     @staticmethod
+    def _stored_size(value: Any) -> int:
+        if value is None:
+            return 0
+        if isinstance(value, bytes):
+            return len(value)
+        if isinstance(value, str):
+            return len(value.encode("utf-8"))
+        return 8
+
+    @staticmethod
     def _entry_values(entry: CacheEntry) -> tuple[Any, ...]:
-        return (
+        vector = entry.embedding or []
+        vector_blob = _encode_vector(vector)
+        values = (
             entry.id,
             entry.key,
             entry.normalized_key,
             dumps(entry.value),
-            _encode_vector(entry.embedding),
-            len(entry.embedding),
-            entry.embedding_model,
+            vector_blob,
+            len(vector),
+            entry.embedding_model or _EXACT_ONLY_MODEL,
             entry.namespace,
             entry.created_at.isoformat(),
             entry.updated_at.isoformat(),
@@ -177,9 +226,20 @@ class SQLiteStorage:
             entry.model,
             entry.schema_version,
         )
+        vector_copy = (
+            entry.id,
+            vector_blob,
+            len(vector),
+            entry.embedding_model or _EXACT_ONLY_MODEL,
+            entry.namespace,
+        ) if vector else ()
+        size = sum(SQLiteStorage._stored_size(value) for value in (*values, *vector_copy))
+        return (*values, size)
 
     @staticmethod
     def _vector_values(entry: CacheEntry) -> tuple[Any, ...]:
+        if entry.embedding is None or entry.embedding_model is None:
+            raise ValueError("Exact-only cache entries cannot be added to the vector index.")
         return (
             entry.id,
             _encode_vector(entry.embedding),
@@ -197,36 +257,142 @@ class SQLiteStorage:
             sorted(scopes),
         )
 
+    @staticmethod
+    def _delete_ids(connection: sqlite3.Connection, rows: list[sqlite3.Row]) -> int:
+        if not rows:
+            return 0
+        connection.executemany("DELETE FROM cache_entries WHERE id=?", [(row["id"],) for row in rows])
+        scopes = {
+            (row["namespace"], row["embedding_model"])
+            for row in rows
+            if int(row["embedding_dim"]) > 0
+        }
+        SQLiteStorage._bump_generations(connection, scopes)
+        return len(rows)
+
+    def _enforce_capacity(
+        self,
+        connection: sqlite3.Connection,
+        *,
+        protected_ids: set[str],
+    ) -> int:
+        totals = connection.execute(
+            "SELECT COUNT(*) AS entries, COALESCE(SUM(entry_size_bytes), 0) AS size FROM cache_entries"
+        ).fetchone()
+        over_entries = max(0, int(totals["entries"]) - self.max_entries) if self.max_entries is not None else 0
+        over_size = max(0, int(totals["size"]) - self.max_size_bytes) if self.max_size_bytes is not None else 0
+        if not over_entries and not over_size:
+            return 0
+        order = "created_at ASC, id ASC" if self.eviction == "fifo" else (
+            "COALESCE(last_accessed_at, created_at) ASC, created_at ASC, id ASC"
+        )
+        candidates = connection.execute(
+            f"""SELECT id, namespace, embedding_model, embedding_dim, entry_size_bytes
+                FROM cache_entries ORDER BY {order}"""
+        ).fetchall()
+        selected: list[sqlite3.Row] = []
+        reclaimed = 0
+        for row in candidates:
+            if row["id"] in protected_ids:
+                continue
+            selected.append(row)
+            reclaimed += int(row["entry_size_bytes"])
+            if len(selected) >= over_entries and reclaimed >= over_size:
+                break
+        if len(selected) < over_entries or reclaimed < over_size:
+            raise CacheCapacityError("The atomic cache batch cannot fit within the configured storage budget.")
+        return self._delete_ids(connection, selected)
+
     def insert_many(self, entries: list[CacheEntry]) -> None:
         if not entries:
             return
         entry_values = [self._entry_values(entry) for entry in entries]
-        vector_values = [self._vector_values(entry) for entry in entries]
-        scopes = {(entry.namespace, entry.embedding_model) for entry in entries}
+        batch_size = sum(int(values[-1]) for values in entry_values)
+        if self.max_entries is not None and len(entries) > self.max_entries:
+            raise CacheCapacityError(
+                f"The batch has {len(entries)} entries but max_entries is {self.max_entries}."
+            )
+        if self.max_size_bytes is not None and batch_size > self.max_size_bytes:
+            raise CacheCapacityError(
+                f"The batch needs {batch_size} logical bytes but the cache budget is {self.max_size_bytes}."
+            )
+        semantic_entries = [
+            entry for entry in entries if entry.embedding is not None and entry.embedding_model is not None
+        ]
+        vector_values = [self._vector_values(entry) for entry in semantic_entries]
+        scopes = {
+            (entry.namespace, entry.embedding_model)
+            for entry in semantic_entries
+            if entry.embedding_model is not None
+        }
         with self._write_lock, self.connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
+            now = _now().isoformat()
+            obsolete = connection.execute(
+                """SELECT id, namespace, embedding_model, embedding_dim FROM cache_entries
+                   WHERE invalidated=1 OR (expires_at IS NOT NULL AND expires_at<=?)""",
+                (now,),
+            ).fetchall()
+            self._delete_ids(connection, obsolete)
             connection.executemany(
                 """INSERT INTO cache_entries (
                        id, key, normalized_key, value_json, embedding, embedding_dim,
                        embedding_model, namespace, created_at, updated_at, expires_at,
                        context_hash, invariant_hash, metadata_json, hit_count,
-                       last_accessed_at, invalidated, provider, model, entry_schema_version
-                   ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                       last_accessed_at, invalidated, provider, model, entry_schema_version,
+                       entry_size_bytes
+                   ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 entry_values,
             )
-            connection.executemany(
-                "INSERT INTO vector_index(entry_id, embedding, embedding_dim, embedding_model, namespace) VALUES (?,?,?,?,?)",
-                vector_values,
-            )
-            self._bump_generations(connection, scopes)
+            if vector_values:
+                connection.executemany(
+                    "INSERT INTO vector_index(entry_id, embedding, embedding_dim, embedding_model, namespace) VALUES (?,?,?,?,?)",
+                    vector_values,
+                )
+                self._bump_generations(connection, scopes)
+            evicted = self._enforce_capacity(connection, protected_ids={entry.id for entry in entries})
+            if evicted:
+                connection.execute("UPDATE cache_metrics SET evictions=evictions+? WHERE id=1", (evicted,))
             connection.commit()
 
-    def exact_candidates(self, normalized_key: str, namespace: str, embedding_model: str) -> list[CacheEntry]:
+    def try_acquire_lease(self, key_hash: str, owner_id: str, ttl_seconds: float) -> bool:
+        with self._write_lock, self.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            now = time.time()
+            expires_at = now + ttl_seconds
+            connection.execute("DELETE FROM cache_leases WHERE expires_at<=? AND key_hash<>?", (now, key_hash))
+            cursor = connection.execute(
+                """INSERT INTO cache_leases(key_hash, owner_id, expires_at) VALUES (?, ?, ?)
+                   ON CONFLICT(key_hash) DO UPDATE SET owner_id=excluded.owner_id, expires_at=excluded.expires_at
+                   WHERE cache_leases.expires_at<=? OR cache_leases.owner_id=excluded.owner_id""",
+                (key_hash, owner_id, expires_at, now),
+            )
+            connection.commit()
+            return cursor.rowcount == 1
+
+    def renew_lease(self, key_hash: str, owner_id: str, ttl_seconds: float) -> bool:
+        with self._write_lock, self.connect() as connection:
+            cursor = connection.execute(
+                "UPDATE cache_leases SET expires_at=? WHERE key_hash=? AND owner_id=?",
+                (time.time() + ttl_seconds, key_hash, owner_id),
+            )
+            return cursor.rowcount == 1
+
+    def release_lease(self, key_hash: str, owner_id: str) -> None:
+        with self._write_lock, self.connect() as connection:
+            connection.execute("DELETE FROM cache_leases WHERE key_hash=? AND owner_id=?", (key_hash, owner_id))
+
+    def clear_expired_leases(self) -> int:
+        with self._write_lock, self.connect() as connection:
+            cursor = connection.execute("DELETE FROM cache_leases WHERE expires_at<=?", (time.time(),))
+            return cursor.rowcount
+
+    def exact_candidates(self, normalized_key: str, namespace: str) -> list[CacheEntry]:
         with self.connect() as connection:
             rows = connection.execute(
                 """SELECT * FROM cache_entries WHERE namespace=? AND normalized_key=?
-                   AND embedding_model=? AND invalidated=0 ORDER BY created_at DESC""",
-                (namespace, normalized_key, embedding_model),
+                   AND invalidated=0 ORDER BY created_at DESC""",
+                (namespace, normalized_key),
             ).fetchall()
         return [self._entry(row) for row in rows]
 
@@ -238,6 +404,14 @@ class SQLiteStorage:
                 (namespace, embedding_model),
             ).fetchall()
         return [self._entry(row) for row in rows]
+
+    def semantic_candidate_count(self, namespace: str, embedding_model: str) -> int:
+        with self.connect() as connection:
+            row = connection.execute(
+                "SELECT COUNT(*) FROM vector_index WHERE namespace=? AND embedding_model=?",
+                (namespace, embedding_model),
+            ).fetchone()
+        return int(row[0])
 
     def entries_by_ids(self, entry_ids: list[str]) -> list[CacheEntry]:
         if not entry_ids:
@@ -370,11 +544,11 @@ class SQLiteStorage:
             connection.execute("BEGIN IMMEDIATE")
             if embedding_model is None:
                 connection.execute("DELETE FROM vector_index")
-                rows = connection.execute("SELECT * FROM cache_entries").fetchall()
+                rows = connection.execute("SELECT * FROM cache_entries WHERE embedding_dim>0").fetchall()
             else:
                 connection.execute("DELETE FROM vector_index WHERE embedding_model=?", (embedding_model,))
                 rows = connection.execute(
-                    "SELECT * FROM cache_entries WHERE embedding_model=?", (embedding_model,)
+                    "SELECT * FROM cache_entries WHERE embedding_model=? AND embedding_dim>0", (embedding_model,)
                 ).fetchall()
             connection.executemany(
                 """INSERT INTO vector_index(entry_id, embedding, embedding_dim, embedding_model, namespace)
@@ -392,7 +566,8 @@ class SQLiteStorage:
             entries = connection.execute("SELECT COUNT(*) FROM cache_entries").fetchone()[0]
             indexed = connection.execute("SELECT COUNT(*) FROM vector_index").fetchone()[0]
             missing = connection.execute(
-                "SELECT COUNT(*) FROM cache_entries AS e LEFT JOIN vector_index AS v ON v.entry_id=e.id WHERE v.entry_id IS NULL"
+                """SELECT COUNT(*) FROM cache_entries AS e LEFT JOIN vector_index AS v ON v.entry_id=e.id
+                   WHERE e.embedding_dim>0 AND v.entry_id IS NULL"""
             ).fetchone()[0]
         return {"entries": entries, "indexed": indexed, "missing": missing}
 
@@ -400,7 +575,8 @@ class SQLiteStorage:
         with self.connect() as connection:
             counts = connection.execute(
                 """SELECT COUNT(*) entries, SUM(CASE WHEN expires_at IS NOT NULL AND expires_at<=? THEN 1 ELSE 0 END) expired_entries,
-                   SUM(CASE WHEN invalidated=1 THEN 1 ELSE 0 END) invalidated_entries FROM cache_entries""",
+                   SUM(CASE WHEN invalidated=1 THEN 1 ELSE 0 END) invalidated_entries,
+                   COALESCE(SUM(entry_size_bytes), 0) storage_bytes FROM cache_entries""",
                 (_now().isoformat(),),
             ).fetchone()
             metrics = connection.execute("SELECT * FROM cache_metrics WHERE id=1").fetchone()
@@ -415,8 +591,20 @@ class SQLiteStorage:
             "avg_lookup_ms": metrics["lookup_ms_total"] / lookups if lookups else 0.0,
             "expired_entries": counts["expired_entries"] or 0,
             "invalidated_entries": counts["invalidated_entries"] or 0,
+            "storage_bytes": counts["storage_bytes"],
+            "max_entries": self.max_entries,
+            "max_size_bytes": self.max_size_bytes,
+            "eviction": self.eviction if self.max_entries is not None or self.max_size_bytes is not None else None,
+            "evictions": metrics["evictions"],
             "estimated_calls_avoided": hits,
         }
+
+    def vacuum(self) -> int:
+        """Reclaim free SQLite pages and return the resulting database file size."""
+        with self._write_lock, self.connect() as connection:
+            connection.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            connection.execute("VACUUM")
+        return self.path.stat().st_size
 
     def namespaces(self) -> list[str]:
         with self.connect() as connection:
