@@ -21,8 +21,8 @@ classifiers = [
 dependencies = []
 
 [project.urls]
-Homepage = "https://github.com/Abhigyan-Shekhar/waggle"
-Repository = "https://github.com/Abhigyan-Shekhar/waggle"
+Homepage = "https://github.com/Abhigyan-Shekhar/Waggle-SemCache"
+Repository = "https://github.com/Abhigyan-Shekhar/Waggle-SemCache"
 "Waggle MCP" = "https://github.com/Abhigyan-Shekhar/Waggle-mcp"
 
 [project.optional-dependencies]

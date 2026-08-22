@@ -1,10 +1,12 @@
 <p align="center">
-  <a href="https://github.com/Abhigyan-Shekhar/Waggle-mcp">
-    <img src="https://raw.githubusercontent.com/Abhigyan-Shekhar/waggle/main/assets/waggle-logo.png" alt="Waggle" width="260" />
+  <a href="https://github.com/Abhigyan-Shekhar/Waggle-SemCache">
+    <img src="https://raw.githubusercontent.com/Abhigyan-Shekhar/Waggle-SemCache/main/assets/waggle-logo.png" alt="Waggle logo" width="520" />
   </a>
 </p>
 
 <h1 align="center">Waggle</h1>
+
+<p align="center"><strong>Repository: Waggle-SemCache</strong></p>
 
 <p align="center">
   <strong>Built by <a href="https://github.com/Abhigyan-Shekhar">Abhigyan Shekhar</a></strong>
