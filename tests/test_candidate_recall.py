@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from semcache import SemanticCache
+from waggle import Waggle
 
 
 class CrowdedEmbeddings:
@@ -33,7 +33,7 @@ def populate(cache):
 
 
 def test_exact_index_filters_compatibility_before_candidate_cutoff(tmp_path):
-    cache = SemanticCache(
+    cache = Waggle(
         tmp_path / "exact.db",
         embedding_provider=CrowdedEmbeddings(),
         similarity_threshold=0.9,
@@ -47,7 +47,7 @@ def test_exact_index_filters_compatibility_before_candidate_cutoff(tmp_path):
 
 
 def make_hnsw_cache(path: Path):
-    return SemanticCache(
+    return Waggle(
         path,
         embedding_provider=CrowdedEmbeddings(),
         similarity_threshold=0.9,

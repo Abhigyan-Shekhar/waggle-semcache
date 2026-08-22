@@ -11,8 +11,8 @@ from langchain_core.language_models.fake import FakeListLLM
 from langchain_core.messages import AIMessage
 from langchain_core.outputs import ChatGeneration, Generation
 
-from semcache import CachePolicyDecision, SemanticCache
-from semcache.integrations.langchain import SemCacheLangChainCache
+from waggle import CachePolicyDecision, Waggle
+from waggle.integrations.langchain import WaggleLangChainCache
 
 
 class DeterministicEmbeddings:
@@ -34,13 +34,13 @@ class DeterministicEmbeddings:
         return vectors
 
 
-def make_adapter(tmp_path, **kwargs) -> SemCacheLangChainCache:
-    cache = SemanticCache(
+def make_adapter(tmp_path, **kwargs) -> WaggleLangChainCache:
+    cache = Waggle(
         tmp_path / "langchain.db",
         embedding_provider=DeterministicEmbeddings(),
         similarity_threshold=0.65,
     )
-    return SemCacheLangChainCache(cache, **kwargs)
+    return WaggleLangChainCache(cache, **kwargs)
 
 
 def test_implements_base_cache_and_round_trips_generation_types(tmp_path) -> None:
@@ -75,12 +75,12 @@ def test_semantic_hit_respects_llm_configuration_boundary(tmp_path) -> None:
 
 
 def test_configuration_boundary_survives_custom_context_field_selection(tmp_path) -> None:
-    cache = SemanticCache(
+    cache = Waggle(
         tmp_path / "custom-context.db",
         embedding_provider=DeterministicEmbeddings(),
         context_fields=(),
     )
-    adapter = SemCacheLangChainCache(cache)
+    adapter = WaggleLangChainCache(cache)
     adapter.update("same", "model=a", [Generation(text="cached")])
 
     assert adapter.lookup("same", "model=b") is None

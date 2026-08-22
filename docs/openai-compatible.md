@@ -1,21 +1,21 @@
 # OpenAI-compatible chat integration
 
-`wrap_openai` adds caching to an application's existing client without changing the normal call path. SemCache does not configure or own the provider client, so the same integration can be used with OpenAI, Azure OpenAI, OpenRouter, or another compatible SDK endpoint.
+`wrap_openai` adds caching to an application's existing client without changing the normal call path. Waggle does not configure or own the provider client, so the same integration can be used with OpenAI, Azure OpenAI, OpenRouter, or another compatible SDK endpoint.
 
-Install the OpenAI SDK with SemCache when the application does not already provide it:
+Install the OpenAI SDK with Waggle when the application does not already provide it:
 
 ```bash
-pip install 'waggle-semcache[openai,local]'
+pip install 'waggle-cache[openai,local]'
 ```
 
 ```python
 from openai import OpenAI
 
-from semcache import SemanticCache
-from semcache.embeddings import LocalEmbeddingProvider
-from semcache.integrations.openai import wrap_openai
+from waggle import Waggle
+from waggle.embeddings import LocalEmbeddingProvider
+from waggle.integrations.openai import wrap_openai
 
-cache = SemanticCache("./cache.db", embedding_provider=LocalEmbeddingProvider())
+cache = Waggle("./cache.db", embedding_provider=LocalEmbeddingProvider())
 provider_client = OpenAI()
 client = wrap_openai(provider_client, cache, provider_id="openai")
 
@@ -54,10 +54,10 @@ print(response.output_text)
 
 ## Explicit JSON adapter
 
-`OpenAIChatCache` remains available when an application wants provider-independent JSON dictionaries and SemCache provenance instead of transparent native responses. Use `create_result()` to inspect the decision:
+`OpenAIChatCache` remains available when an application wants provider-independent JSON dictionaries and Waggle provenance instead of transparent native responses. Use `create_result()` to inspect the decision:
 
 ```python
-from semcache.integrations.openai import OpenAIChatCache
+from waggle.integrations.openai import OpenAIChatCache
 
 chat_cache = OpenAIChatCache(cache, provider_client.chat.completions)
 result = chat_cache.create_result(model="gpt-4.1-mini", messages=messages)
@@ -88,7 +88,7 @@ For ordinary text chat, the final user message is the semantic key. The followin
 - response format, metadata, and other response-affecting request fields; and
 - the non-content fields of the selected user message.
 
-Only the context fingerprint is persisted, not the raw request context. The final user text is stored as the normal SemCache key and the provider response is stored as the cache value.
+Only the context fingerprint is persisted, not the raw request context. The final user text is stored as the normal Waggle key and the provider response is stored as the cache value.
 
 Multimodal requests and requests without a string user message use a SHA-256 exact key instead of semantic matching. `timeout` is treated as a transport setting and does not alter cache identity. Streaming requests are passed directly to the provider and are never cached. `create_result()` and `acreate_result()` reject streaming because no single cache result exists.
 
@@ -108,4 +108,4 @@ client = wrap_openai(
 
 The optional policy uses the same application cacheability and structured-invariant mechanism as the core API. Policy bypasses call the provider normally without reading or writing the cache.
 
-For the official OpenAI and Azure OpenAI clients, SemCache discovers the SDK `ChatCompletion` and `Response` types automatically. For another compatible SDK, use `response_type` / `response_decoder` for Chat Completions and `responses_response_type` / `responses_response_decoder` for Responses. Without a reconstruction contract, the wrapper learns the response type after its first provider call; a cold cache hit raises an actionable error rather than silently returning the wrong type.
+For the official OpenAI and Azure OpenAI clients, Waggle discovers the SDK `ChatCompletion` and `Response` types automatically. For another compatible SDK, use `response_type` / `response_decoder` for Chat Completions and `responses_response_type` / `responses_response_decoder` for Responses. Without a reconstruction contract, the wrapper learns the response type after its first provider call; a cold cache hit raises an actionable error rather than silently returning the wrong type.

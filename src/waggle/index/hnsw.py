@@ -44,7 +44,7 @@ class HNSWVectorIndex:
             numpy = importlib.import_module("numpy")
         except ImportError as exc:
             raise RuntimeError(
-                "The HNSW backend requires optional dependencies. Install it with `pip install waggle-semcache[ann]`."
+                "The HNSW backend requires optional dependencies. Install it with `pip install waggle-cache[ann]`."
             ) from exc
         self._hnswlib = hnswlib
         self._numpy = numpy

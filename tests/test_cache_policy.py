@@ -6,7 +6,7 @@ import sqlite3
 import pytest
 from conftest import DeterministicEmbeddings
 
-from semcache import CachePolicyDecision, CacheRequest, SemanticCache
+from waggle import CachePolicyDecision, CacheRequest, Waggle
 
 
 def tenant_policy(request: CacheRequest) -> CachePolicyDecision:
@@ -20,7 +20,7 @@ def tenant_policy(request: CacheRequest) -> CachePolicyDecision:
 
 
 def test_policy_bypass_skips_lookup_and_storage(tmp_path) -> None:
-    cache = SemanticCache(tmp_path / "policy.db", embedding_provider=DeterministicEmbeddings(), policy=tenant_policy)
+    cache = Waggle(tmp_path / "policy.db", embedding_provider=DeterministicEmbeddings(), policy=tenant_policy)
     calls = 0
 
     def compute() -> str:
@@ -46,7 +46,7 @@ def test_policy_bypass_skips_lookup_and_storage(tmp_path) -> None:
 
 
 def test_explicit_set_rejects_policy_bypass(tmp_path) -> None:
-    cache = SemanticCache(tmp_path / "policy.db", embedding_provider=DeterministicEmbeddings(), policy=tenant_policy)
+    cache = Waggle(tmp_path / "policy.db", embedding_provider=DeterministicEmbeddings(), policy=tenant_policy)
 
     with pytest.raises(ValueError, match="personalized request"):
         cache.set("private", "answer", context={"personalized": True})
@@ -54,7 +54,7 @@ def test_explicit_set_rejects_policy_bypass(tmp_path) -> None:
 
 def test_policy_invariants_are_hashed_and_explained_separately(tmp_path) -> None:
     path = tmp_path / "policy.db"
-    cache = SemanticCache(
+    cache = Waggle(
         path,
         embedding_provider=DeterministicEmbeddings(),
         ignore_context_fields=["tenant"],
@@ -77,7 +77,7 @@ def test_policy_invariants_are_hashed_and_explained_separately(tmp_path) -> None
 
 
 def test_policy_version_invalidates_previous_decisions(tmp_path) -> None:
-    cache = SemanticCache(tmp_path / "policy.db", embedding_provider=DeterministicEmbeddings())
+    cache = Waggle(tmp_path / "policy.db", embedding_provider=DeterministicEmbeddings())
 
     def version_one(request: CacheRequest) -> CachePolicyDecision:
         return CachePolicyDecision(invariants={"task": "qa"}, policy_version="v1")
@@ -94,7 +94,7 @@ def test_policy_version_invalidates_previous_decisions(tmp_path) -> None:
 
 
 def test_set_many_rejects_mixed_policy_batch_atomically(tmp_path) -> None:
-    cache = SemanticCache(tmp_path / "policy.db", embedding_provider=DeterministicEmbeddings())
+    cache = Waggle(tmp_path / "policy.db", embedding_provider=DeterministicEmbeddings())
 
     def reject_private(request: CacheRequest) -> CachePolicyDecision:
         return (
@@ -110,14 +110,14 @@ def test_set_many_rejects_mixed_policy_batch_atomically(tmp_path) -> None:
 
 
 def test_policy_must_return_a_decision(tmp_path) -> None:
-    cache = SemanticCache(tmp_path / "policy.db", embedding_provider=DeterministicEmbeddings())
+    cache = Waggle(tmp_path / "policy.db", embedding_provider=DeterministicEmbeddings())
 
     with pytest.raises(TypeError, match="CachePolicyDecision"):
         cache.get("question", policy=lambda request: True)  # type: ignore[return-value]
 
 
 def test_async_policy_bypass_does_not_cache(tmp_path) -> None:
-    cache = SemanticCache(tmp_path / "policy.db", embedding_provider=DeterministicEmbeddings(), policy=tenant_policy)
+    cache = Waggle(tmp_path / "policy.db", embedding_provider=DeterministicEmbeddings(), policy=tenant_policy)
 
     async def scenario() -> None:
         calls = 0
@@ -136,7 +136,7 @@ def test_async_policy_bypass_does_not_cache(tmp_path) -> None:
 
 
 def test_decorator_accepts_a_per_function_policy(tmp_path) -> None:
-    cache = SemanticCache(
+    cache = Waggle(
         tmp_path / "policy.db",
         embedding_provider=DeterministicEmbeddings(),
         ignore_context_fields=["tenant"],

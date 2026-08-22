@@ -15,7 +15,7 @@ from ..models import CacheEntry
 from ..serialization import dumps, loads
 
 SCHEMA_VERSION = 4
-_EXACT_ONLY_MODEL = "__semcache_exact_only__"
+_EXACT_ONLY_MODEL = "__waggle_exact_only__"
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS schema_metadata (

@@ -1,5 +1,5 @@
-from .cache import SemanticCache
-from .exceptions import CacheCapacityError, EmbeddingCompatibilityError, MissingEmbeddingProviderError, SemCacheError
+from .cache import Waggle
+from .exceptions import CacheCapacityError, EmbeddingCompatibilityError, MissingEmbeddingProviderError, WaggleError
 from .models import CacheEntry, CacheResult, CandidateExplanation
 from .policy import CachePolicy, CachePolicyDecision, CacheRequest
 from .verifier import CacheVerifier
@@ -15,7 +15,7 @@ __all__ = [
     "CandidateExplanation",
     "EmbeddingCompatibilityError",
     "MissingEmbeddingProviderError",
-    "SemCacheError",
-    "SemanticCache",
+    "Waggle",
+    "WaggleError",
 ]
 __version__ = "0.4.0"

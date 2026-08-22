@@ -1,6 +1,6 @@
 import pytest
 
-from semcache.serialization import SerializationError
+from waggle.serialization import SerializationError
 
 
 def test_json_round_trip(cache):

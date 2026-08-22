@@ -1,10 +1,10 @@
 import pytest
 
-from semcache import MissingEmbeddingProviderError, SemanticCache
+from waggle import MissingEmbeddingProviderError, Waggle
 
 
 def test_core_package_supports_exact_cache_without_embeddings(tmp_path):
-    cache = SemanticCache(tmp_path / "exact-only.db")
+    cache = Waggle(tmp_path / "exact-only.db")
 
     entry = cache.set("What is SQLite?", {"answer": "a database"})
     result = cache.get("  what is sqlite?  ")
@@ -18,11 +18,11 @@ def test_core_package_supports_exact_cache_without_embeddings(tmp_path):
 
 
 def test_core_package_defaults_to_exact_only_on_a_miss(tmp_path):
-    cache = SemanticCache(tmp_path / "exact-only.db")
+    cache = Waggle(tmp_path / "exact-only.db")
     assert not cache.get("not cached").hit
 
 
 def test_explicit_semantic_lookup_requires_provider(tmp_path):
-    cache = SemanticCache(tmp_path / "exact-only.db")
+    cache = Waggle(tmp_path / "exact-only.db")
     with pytest.raises(MissingEmbeddingProviderError, match="embedding provider"):
         cache.get("not cached", semantic=True)

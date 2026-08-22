@@ -9,7 +9,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from semcache import SemanticCache
+from waggle import Waggle
 
 
 class BenchmarkEmbeddings:
@@ -36,7 +36,7 @@ def peak_rss_mib() -> float:
     return bytes_used / (1024 * 1024)
 
 
-def insert_entries(cache: SemanticCache, count: int, batch_size: int) -> None:
+def insert_entries(cache: Waggle, count: int, batch_size: int) -> None:
     for start in range(0, count, batch_size):
         stop = min(count, start + batch_size)
         cache.set_many([(f"benchmark query {index}", index) for index in range(start, stop)])
@@ -52,7 +52,7 @@ def main() -> None:
     if args.batch_size < 1:
         parser.error("--batch-size must be at least 1")
     with tempfile.TemporaryDirectory() as directory:
-        cache = SemanticCache(
+        cache = Waggle(
             Path(directory) / "bench.db",
             embedding_provider=BenchmarkEmbeddings(),
             index_backend=args.index_backend,

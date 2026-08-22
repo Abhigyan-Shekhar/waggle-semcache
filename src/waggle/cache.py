@@ -26,7 +26,7 @@ from .verifier import CacheVerifier, DeterministicVerifier
 T = TypeVar("T")
 
 
-class SemanticCache:
+class Waggle:
     def __init__(
         self,
         path: str | Path,
@@ -121,7 +121,7 @@ class SemanticCache:
         if semantic and self.embedding_provider is None:
             raise MissingEmbeddingProviderError(
                 "Semantic matching requires an embedding provider. Pass embedding_provider=..., "
-                "or install local embeddings with `pip install 'waggle-semcache[local]'` and pass "
+                "or install local embeddings with `pip install 'waggle-cache[local]'` and pass "
                 "LocalEmbeddingProvider()."
             )
         return semantic
@@ -472,7 +472,7 @@ class SemanticCache:
                 if not self.storage.renew_lease(lease_key, owner_id, self.lease_ttl):
                     return
 
-        thread = threading.Thread(target=renew, name="semcache-lease-heartbeat", daemon=True)
+        thread = threading.Thread(target=renew, name="waggle-lease-heartbeat", daemon=True)
         thread.start()
         return stop, thread
 

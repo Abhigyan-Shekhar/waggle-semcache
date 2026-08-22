@@ -7,8 +7,8 @@ from typing import Any
 import pytest
 from conftest import DeterministicEmbeddings
 
-from semcache import SemanticCache
-from semcache.integrations.openai import OpenAIClientProxy, unwrap_openai, wrap_openai
+from waggle import Waggle
+from waggle.integrations.openai import OpenAIClientProxy, unwrap_openai, wrap_openai
 
 
 @dataclass
@@ -90,8 +90,8 @@ class AsyncClient:
         self.closed = True
 
 
-def make_cache(tmp_path) -> SemanticCache:
-    return SemanticCache(tmp_path / "proxy.db", embedding_provider=DeterministicEmbeddings())
+def make_cache(tmp_path) -> Waggle:
+    return Waggle(tmp_path / "proxy.db", embedding_provider=DeterministicEmbeddings())
 
 
 def test_drop_in_path_preserves_native_response_type_on_hits(tmp_path) -> None:

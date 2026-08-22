@@ -6,7 +6,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from semcache import SemanticCache
+from waggle import Waggle
 
 
 class CrowdedEmbeddings:
@@ -18,7 +18,7 @@ class CrowdedEmbeddings:
 
 def mixed_scope_recall(directory: Path, backend: str, incompatible_ratio: float) -> dict[str, object]:
     invalid_count = round(incompatible_ratio / (1 - incompatible_ratio))
-    cache = SemanticCache(
+    cache = Waggle(
         directory / f"recall-{backend}-{invalid_count}.db",
         embedding_provider=CrowdedEmbeddings(),
         index_backend=backend,
@@ -44,7 +44,7 @@ def mixed_scope_recall(directory: Path, backend: str, incompatible_ratio: float)
 
 
 def eviction_throughput(directory: Path, budget: int, inserts: int) -> dict[str, object]:
-    cache = SemanticCache(directory / "eviction.db", max_entries=budget)
+    cache = Waggle(directory / "eviction.db", max_entries=budget)
     started = time.perf_counter()
     for index in range(inserts):
         cache.set(f"entry {index}", index)

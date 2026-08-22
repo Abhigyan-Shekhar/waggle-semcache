@@ -3,9 +3,9 @@ requires = ["hatchling>=1.25"]
 build-backend = "hatchling.build"
 
 [project]
-name = "waggle-semcache"
+name = "waggle-cache"
 version = "0.4.0"
-description = "Waggle SemCache — local-first semantic caching for LLM, RAG, and agent workloads"
+description = "Waggle — local-first semantic caching for LLM, RAG, and agent workloads"
 readme = "README.md"
 requires-python = ">=3.11"
 license = {file = "LICENSE"}
@@ -21,9 +21,9 @@ classifiers = [
 dependencies = []
 
 [project.urls]
-Homepage = "https://github.com/Abhigyan-Shekhar/semcache"
-Repository = "https://github.com/Abhigyan-Shekhar/semcache"
-Waggle = "https://github.com/Abhigyan-Shekhar/Waggle-mcp"
+Homepage = "https://github.com/Abhigyan-Shekhar/waggle"
+Repository = "https://github.com/Abhigyan-Shekhar/waggle"
+"Waggle MCP" = "https://github.com/Abhigyan-Shekhar/Waggle-mcp"
 
 [project.optional-dependencies]
 local = ["sentence-transformers>=2.6"]
@@ -35,10 +35,10 @@ openai = ["openai>=1.0"]
 dev = ["pytest>=8", "pytest-asyncio>=0.23", "ruff>=0.5", "mypy>=1.10"]
 
 [project.scripts]
-semcache = "semcache.cli:main"
+waggle = "waggle.cli:main"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/semcache"]
+packages = ["src/waggle"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

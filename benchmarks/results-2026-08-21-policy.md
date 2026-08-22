@@ -2,7 +2,7 @@
 
 This report compares cache-decision policies, not vector-search speed. Its purpose is to expose unsafe semantic hits that aggregate latency and hit-rate benchmarks hide.
 
-The evaluation follows the distinction made in [MeanCache](https://arxiv.org/abs/2403.02694) between false cache hits and misses, and its emphasis on precision, F-score, and contextual compatibility. [GPTCache](https://aclanthology.org/2023.nlposs-1.24/) provides the raw semantic-cache baseline. SemCache adds exact and verifier-gated policies to make the safety/recall tradeoff directly inspectable.
+The evaluation follows the distinction made in [MeanCache](https://arxiv.org/abs/2403.02694) between false cache hits and misses, and its emphasis on precision, F-score, and contextual compatibility. [GPTCache](https://aclanthology.org/2023.nlposs-1.24/) provides the raw semantic-cache baseline. Waggle adds exact and verifier-gated policies to make the safety/recall tradeoff directly inspectable.
 
 ## Setup
 
@@ -22,14 +22,14 @@ Each pair is embedded once. The same cosine similarity is then evaluated under t
 
 1. `exact`: normalized keys must be identical;
 2. `semantic`: cosine similarity must meet the threshold; and
-3. `verified`: the semantic threshold plus SemCache's deterministic lexical safety verifier.
+3. `verified`: the semantic threshold plus Waggle's deterministic lexical safety verifier.
 
 A false hit is an unsafe reuse and a false miss is a missed reusable response. Precision therefore measures how often an accepted reuse was actually safe; recall measures how much reusable work the policy recovered.
 
 Run:
 
 ```bash
-semcache --database /tmp/semcache-policy-eval.db \
+waggle --database /tmp/waggle-policy-eval.db \
   evaluate-policies benchmarks/policy_cases.json \
   --thresholds 0.75 0.80 0.85 0.90
 ```

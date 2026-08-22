@@ -1,11 +1,11 @@
 def test_persistence(tmp_path):
     from conftest import DeterministicEmbeddings
 
-    from semcache import SemanticCache
+    from waggle import Waggle
 
     path = tmp_path / "persistent.db"
-    SemanticCache(path, embedding_provider=DeterministicEmbeddings()).set("x", {"ok": True})
-    reopened = SemanticCache(path, embedding_provider=DeterministicEmbeddings())
+    Waggle(path, embedding_provider=DeterministicEmbeddings()).set("x", {"ok": True})
+    reopened = Waggle(path, embedding_provider=DeterministicEmbeddings())
     assert reopened.get("x").value == {"ok": True}
     assert reopened.storage.integrity() == "ok"
 

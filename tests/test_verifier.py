@@ -1,8 +1,8 @@
 import pytest
 from conftest import DeterministicEmbeddings
 
-from semcache import SemanticCache
-from semcache.verifier import DeterministicVerifier
+from waggle import Waggle
+from waggle.verifier import DeterministicVerifier
 
 
 class RejectAll:
@@ -11,7 +11,7 @@ class RejectAll:
 
 
 def test_custom_verifier_can_reject_candidate(tmp_path):
-    cache = SemanticCache(tmp_path / "v.db", embedding_provider=DeterministicEmbeddings(), verifier=RejectAll())
+    cache = Waggle(tmp_path / "v.db", embedding_provider=DeterministicEmbeddings(), verifier=RejectAll())
     cache.set("same", 1)
     result = cache.explain("same")
     assert not result.hit and result.candidates[0].reason == "verifier rejected"

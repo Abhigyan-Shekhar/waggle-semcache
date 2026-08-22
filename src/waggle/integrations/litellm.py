@@ -10,7 +10,7 @@ from litellm.caching.base_cache import BaseCache
 from litellm.caching.caching import Cache, CacheMode
 from litellm.types.caching import LiteLLMCacheType
 
-from ..cache import SemanticCache
+from ..cache import Waggle
 from ..models import CacheResult
 from ..policy import CachePolicy
 from ..serialization import dumps, loads
@@ -29,12 +29,12 @@ class _PreparedLookup:
     scope_fingerprint: str
 
 
-class SemCacheLiteLLMBackend(BaseCache):
-    """A native LiteLLM cache backend backed by :class:`SemanticCache`."""
+class WaggleLiteLLMBackend(BaseCache):
+    """A native LiteLLM cache backend backed by :class:`Waggle`."""
 
     def __init__(
         self,
-        cache: SemanticCache,
+        cache: Waggle,
         *,
         namespace: str = "litellm",
         ttl: float | None = None,
@@ -95,11 +95,11 @@ class SemCacheLiteLLMBackend(BaseCache):
 
         if self.semantic and semantic_key is not None:
             if semantic_index is None:
-                context["input"] = {"semcache": "semantic-key"}
+                context["input"] = {"waggle": "semantic-key"}
             else:
                 context_messages = list(prompt_data)
                 selected = dict(context_messages[semantic_index])
-                selected["content"] = {"semcache": "semantic-key"}
+                selected["content"] = {"waggle": "semantic-key"}
                 context_messages[semantic_index] = selected
                 context["messages"] = context_messages
             return _PreparedLookup(semantic_key, context, True, scope_fingerprint)
@@ -186,7 +186,7 @@ class SemCacheLiteLLMBackend(BaseCache):
         )
 
     async def async_get_cache(self, key: str, **kwargs: Any) -> Any | None:
-        """Async cache lookup using SemCache's non-blocking adapter."""
+        """Async cache lookup using Waggle's non-blocking adapter."""
         if kwargs.get("stream"):
             return None
         prepared = self._prepare(key, kwargs)
@@ -194,7 +194,7 @@ class SemCacheLiteLLMBackend(BaseCache):
         return result.value if result.hit else None
 
     async def async_set_cache(self, key: str, value: Any, **kwargs: Any) -> None:
-        """Async cache update using SemCache's non-blocking adapter."""
+        """Async cache update using Waggle's non-blocking adapter."""
         if kwargs.get("stream"):
             return
         prepared = self._prepare(key, kwargs)
@@ -227,7 +227,7 @@ class SemCacheLiteLLMBackend(BaseCache):
         self.cache.clear(namespace=self.namespace)
 
     async def disconnect(self) -> None:
-        """SemCache owns no network connection to close."""
+        """Waggle owns no network connection to close."""
 
     async def ping(self) -> bool:
         return self.cache.storage.integrity() == "ok"
@@ -235,17 +235,17 @@ class SemCacheLiteLLMBackend(BaseCache):
     async def test_connection(self) -> dict[str, str]:
         integrity = self.cache.storage.integrity()
         if integrity == "ok":
-            return {"status": "success", "message": "SemCache SQLite integrity check passed."}
+            return {"status": "success", "message": "Waggle SQLite integrity check passed."}
         return {"status": "failed", "message": integrity, "error": integrity}
 
     def explain(self, key: str, **kwargs: Any) -> CacheResult:
-        """Inspect SemCache's decision for a LiteLLM-generated cache key."""
+        """Inspect Waggle's decision for a LiteLLM-generated cache key."""
         prepared = self._prepare(key, kwargs)
         return self.cache.explain(prepared.key, **self._lookup_options(prepared))
 
 
 def make_litellm_cache(
-    cache: SemanticCache,
+    cache: Waggle,
     *,
     namespace: str = "litellm",
     ttl: float | None = None,
@@ -255,7 +255,7 @@ def make_litellm_cache(
     policy: CachePolicy | None = None,
     default_on: bool = True,
 ) -> Cache:
-    """Build a LiteLLM ``Cache`` using SemCache as its semantic backend."""
+    """Build a LiteLLM ``Cache`` using Waggle as its semantic backend."""
     mode = CacheMode.default_on if default_on else CacheMode.default_off
     configured = Cache(type=LiteLLMCacheType.LOCAL, mode=mode, supported_call_types=list(_SUPPORTED_CALL_TYPES))
     original_get_cache_key = configured.get_cache_key
@@ -282,7 +282,7 @@ def make_litellm_cache(
         return scope
 
     configured.get_cache_key = semantic_scope_key  # type: ignore[method-assign]
-    configured.cache = SemCacheLiteLLMBackend(
+    configured.cache = WaggleLiteLLMBackend(
         cache,
         namespace=namespace,
         ttl=ttl,
@@ -296,11 +296,11 @@ def make_litellm_cache(
     return configured
 
 
-def enable_litellm(cache: SemanticCache, **kwargs: Any) -> Cache:
-    """Enable SemCache globally for existing LiteLLM completion calls."""
+def enable_litellm(cache: Waggle, **kwargs: Any) -> Cache:
+    """Enable Waggle globally for existing LiteLLM completion calls."""
     configured = make_litellm_cache(cache, **kwargs)
     litellm.cache = configured
     return configured
 
 
-__all__ = ["SemCacheLiteLLMBackend", "enable_litellm", "make_litellm_cache"]
+__all__ = ["WaggleLiteLLMBackend", "enable_litellm", "make_litellm_cache"]

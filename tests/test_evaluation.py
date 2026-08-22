@@ -1,6 +1,6 @@
 from conftest import DeterministicEmbeddings
 
-from semcache.evaluation import LabeledPair, evaluate_thresholds
+from waggle.evaluation import LabeledPair, evaluate_thresholds
 
 
 def test_threshold_evaluation_reports_false_hits():

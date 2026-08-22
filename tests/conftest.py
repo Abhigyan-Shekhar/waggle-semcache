@@ -5,7 +5,7 @@ import re
 
 import pytest
 
-from semcache import SemanticCache
+from waggle import Waggle
 
 
 class DeterministicEmbeddings:
@@ -29,4 +29,4 @@ class DeterministicEmbeddings:
 
 @pytest.fixture
 def cache(tmp_path):
-    return SemanticCache(tmp_path / "cache.db", embedding_provider=DeterministicEmbeddings(), similarity_threshold=0.65)
+    return Waggle(tmp_path / "cache.db", embedding_provider=DeterministicEmbeddings(), similarity_threshold=0.65)

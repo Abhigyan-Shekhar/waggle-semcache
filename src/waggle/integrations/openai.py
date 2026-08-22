@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Protocol, TypeVar, cast
 
-from ..cache import SemanticCache
+from ..cache import Waggle
 from ..models import CacheResult
 from ..policy import CachePolicy
 from ..serialization import SerializationError, dumps, loads
@@ -86,7 +86,7 @@ class OpenAIChatCache:
 
     def __init__(
         self,
-        cache: SemanticCache,
+        cache: Waggle,
         completions: ChatCompletionsResource,
         *,
         namespace: str = "openai.chat.completions",
@@ -151,7 +151,7 @@ class OpenAIChatCache:
         if semantic_index is not None and semantic_key is not None:
             context_messages = list(normalized_messages)
             selected = dict(context_messages[semantic_index])
-            selected["content"] = {"semcache": "semantic-key"}
+            selected["content"] = {"waggle": "semantic-key"}
             context_messages[semantic_index] = selected
             context["messages"] = context_messages
             key = semantic_key
@@ -213,7 +213,7 @@ class OpenAIChatCache:
         )
 
     def create_result(self, **request: Any) -> CacheResult:
-        """Return the full SemCache decision and JSON response value."""
+        """Return the full Waggle decision and JSON response value."""
 
         prepared = self._prepare(request)
         if prepared.stream:
@@ -225,7 +225,7 @@ class OpenAIChatCache:
             **self._cache_options(prepared),
         )
         if not isinstance(result, CacheResult):
-            raise RuntimeError("SemCache did not return cache provenance.")
+            raise RuntimeError("Waggle did not return cache provenance.")
         return result
 
     async def acreate(self, **request: Any) -> Any:
@@ -258,7 +258,7 @@ class OpenAIChatCache:
             **self._cache_options(prepared),
         )
         if not isinstance(result, CacheResult):
-            raise RuntimeError("SemCache did not return cache provenance.")
+            raise RuntimeError("Waggle did not return cache provenance.")
         return result
 
 
@@ -267,7 +267,7 @@ class OpenAIResponsesCache(OpenAIChatCache):
 
     def __init__(
         self,
-        cache: SemanticCache,
+        cache: Waggle,
         responses: ChatCompletionsResource,
         *,
         namespace: str = "openai.responses",
@@ -318,11 +318,11 @@ class OpenAIResponsesCache(OpenAIChatCache):
 
         if semantic_key:
             if semantic_index is None:
-                context["input"] = {"semcache": "semantic-key"}
+                context["input"] = {"waggle": "semantic-key"}
             else:
                 context_input = list(cast(list[Any], normalized_input))
                 selected = dict(context_input[semantic_index])
-                selected["content"] = {"semcache": "semantic-key"}
+                selected["content"] = {"waggle": "semantic-key"}
                 context_input[semantic_index] = selected
                 context["input"] = context_input
             return _PreparedRequest(provider_request, semantic_key, context, True, False)
@@ -440,7 +440,7 @@ class _NativeCompletionsBase:
         if native:
             return native[0]
         if not isinstance(result, CacheResult):
-            raise RuntimeError("SemCache did not return cache provenance.")
+            raise RuntimeError("Waggle did not return cache provenance.")
         return self._codec.decode(result.value)
 
     async def _native_async(self, prepared: _PreparedRequest) -> Any:
@@ -463,7 +463,7 @@ class _NativeCompletionsBase:
         if native:
             return native[0]
         if not isinstance(result, CacheResult):
-            raise RuntimeError("SemCache did not return cache provenance.")
+            raise RuntimeError("Waggle did not return cache provenance.")
         return self._codec.decode(result.value)
 
 
@@ -611,7 +611,7 @@ class OpenAIClientProxy:
 
 def wrap_openai(
     client: ClientT,
-    cache: SemanticCache,
+    cache: Waggle,
     *,
     namespace: str = "openai.chat.completions",
     responses_namespace: str = "openai.responses",
@@ -668,7 +668,7 @@ def wrap_openai(
 
 
 def unwrap_openai(client: ClientT) -> ClientT:
-    """Return the provider client underneath a SemCache proxy."""
+    """Return the provider client underneath a Waggle proxy."""
 
     if isinstance(client, OpenAIClientProxy):
         return cast(ClientT, client.original_client)

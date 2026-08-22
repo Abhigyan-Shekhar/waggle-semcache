@@ -2,7 +2,7 @@
 
 ## Boundaries
 
-`SemanticCache` owns cache semantics. `SQLiteStorage` owns transactions and durable rows. An optional `EmbeddingProvider` identifies and creates compatible vectors. `LocalVectorIndex` ranks candidates but never decides whether reuse is safe. An application `CachePolicy` decides whether a request is eligible and extracts structured invariants before lookup. `CacheVerifier` is the final candidate-level extension point.
+`Waggle` owns cache semantics. `SQLiteStorage` owns transactions and durable rows. An optional `EmbeddingProvider` identifies and creates compatible vectors. `LocalVectorIndex` ranks candidates but never decides whether reuse is safe. An application `CachePolicy` decides whether a request is eligible and extracts structured invariants before lookup. `CacheVerifier` is the final candidate-level extension point.
 
 ```text
 get(key)
@@ -20,7 +20,7 @@ get(key)
 
 The dependency-free core stores exact-only entries without a usable vector. Provider-backed entries store their source vector on the cache row as little-endian float32 plus its dimension and model ID. A dedicated `vector_index` table is maintained in the same insertion transaction only for provider-backed entries and scopes semantic retrieval by namespace and model. It can be deleted and rebuilt entirely from vector-bearing cache rows.
 
-The default in-process ranker performs an exact cosine scan over those indexed candidates. The optional HNSW backend persists one index per namespace/model scope beside the database. SQLite generations detect stale sidecars after inserts, invalidation, clearing, or another process's writes. Missing, stale, corrupt, and incompatible HNSW files rebuild from SQLite. HNSW only generates candidates; SemCache reloads their durable rows, recalculates exact cosine similarity, then applies the normal threshold and safety pipeline.
+The default in-process ranker performs an exact cosine scan over those indexed candidates. The optional HNSW backend persists one index per namespace/model scope beside the database. SQLite generations detect stale sidecars after inserts, invalidation, clearing, or another process's writes. Missing, stale, corrupt, and incompatible HNSW files rebuild from SQLite. HNSW only generates candidates; Waggle reloads their durable rows, recalculates exact cosine similarity, then applies the normal threshold and safety pipeline.
 
 ## Schema
 
@@ -28,9 +28,9 @@ The default in-process ranker performs an exact cosine scan over those indexed c
 
 SQLite uses WAL, `synchronous=NORMAL`, a 30-second busy timeout, parameterized statements, and `BEGIN IMMEDIATE` for multi-statement writes. Per-process write locking avoids overlapping use of the same storage object; SQLite handles cross-process serialization.
 
-## Decisions borrowed from Waggle
+## Relationship to Waggle MCP
 
-The useful patterns were local persistence, explicit model identity, float32 vector blobs, WAL-mode SQLite, deterministic test embeddings, JSON metadata, inspectable results, and rebuildability. SemCache does not reuse Waggle graph nodes, edges, temporal knowledge logic, MCP surface, or memory orchestration. Computation reuse has a deliberately smaller schema and a stricter accept/reject pipeline.
+The cache library and Waggle MCP share local-first design principles: explicit model identity, float32 vector blobs, WAL-mode SQLite, deterministic test embeddings, JSON metadata, inspectable results, and rebuildability. The cache library does not reuse Waggle MCP graph nodes, edges, temporal knowledge logic, MCP surface, or memory orchestration. Computation reuse has a deliberately smaller schema and a stricter accept/reject pipeline.
 
 ## Failure behavior
 

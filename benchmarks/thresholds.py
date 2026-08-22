@@ -4,9 +4,9 @@ import argparse
 import json
 from pathlib import Path
 
-from semcache.embeddings import LocalEmbeddingProvider
-from semcache.evaluation import LabeledPair, evaluate_thresholds
-from semcache.verifier import DeterministicVerifier
+from waggle.embeddings import LocalEmbeddingProvider
+from waggle.evaluation import LabeledPair, evaluate_thresholds
+from waggle.verifier import DeterministicVerifier
 
 
 def main() -> None:

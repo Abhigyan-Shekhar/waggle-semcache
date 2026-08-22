@@ -1,7 +1,7 @@
-from semcache import SemanticCache
-from semcache.embeddings import LocalEmbeddingProvider
+from waggle import Waggle
+from waggle.embeddings import LocalEmbeddingProvider
 
-cache = SemanticCache("./cache.db", embedding_provider=LocalEmbeddingProvider())
+cache = Waggle("./cache.db", embedding_provider=LocalEmbeddingProvider())
 
 
 def expensive_translation_call(text: str) -> str:

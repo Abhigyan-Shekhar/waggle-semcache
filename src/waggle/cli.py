@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from .cache import SemanticCache
+from .cache import Waggle
 from .embeddings import LocalEmbeddingProvider
 from .evaluation import LabeledPair, evaluate_policies, evaluate_thresholds, standard_policies
 from .index import HNSWVectorIndex
@@ -14,15 +14,15 @@ from .storage import SCHEMA_VERSION
 from .verifier import DeterministicVerifier
 
 
-def _cache(args: argparse.Namespace) -> SemanticCache:
-    return SemanticCache(Path(args.database), index_backend=args.index_backend)
+def _cache(args: argparse.Namespace) -> Waggle:
+    return Waggle(Path(args.database), index_backend=args.index_backend)
 
 
 def _print(value: Any) -> None:
     print(json.dumps(value, indent=2, default=str, sort_keys=True))
 
 
-def _evaluation_provider(cache: SemanticCache) -> Any:
+def _evaluation_provider(cache: Waggle) -> Any:
     return cache.embedding_provider or LocalEmbeddingProvider()
 
 
@@ -44,7 +44,7 @@ def _load_pairs(path: Path) -> list[LabeledPair]:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="semcache", description="Inspect and maintain a local SemCache by Waggle database."
+        prog="waggle", description="Inspect and maintain a local Waggle database."
     )
     parser.add_argument("--database", "-d", default="./cache.db", help="SQLite database path")
     parser.add_argument(

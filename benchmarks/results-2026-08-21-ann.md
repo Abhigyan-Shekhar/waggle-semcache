@@ -1,4 +1,4 @@
-# SemCache batch and ANN evaluation — 2026-08-21
+# Waggle batch and ANN evaluation — 2026-08-21
 
 These are local development measurements, not universal performance claims.
 

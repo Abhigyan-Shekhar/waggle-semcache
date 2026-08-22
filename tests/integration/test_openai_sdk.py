@@ -6,8 +6,8 @@ from typing import Any
 import pytest
 from conftest import DeterministicEmbeddings
 
-from semcache import SemanticCache
-from semcache.integrations.openai import wrap_openai
+from waggle import Waggle
+from waggle.integrations.openai import wrap_openai
 
 openai = pytest.importorskip("openai")
 from openai import AsyncOpenAI, OpenAI  # noqa: E402
@@ -65,7 +65,7 @@ def test_official_sync_client_preserves_chat_completion(tmp_path, monkeypatch) -
 
     monkeypatch.setattr(client.chat.completions, "create", create)
     monkeypatch.setattr(client.responses, "create", create_response)
-    cache = SemanticCache(tmp_path / "openai-sdk.db", embedding_provider=DeterministicEmbeddings())
+    cache = Waggle(tmp_path / "openai-sdk.db", embedding_provider=DeterministicEmbeddings())
     cached = wrap_openai(client, cache)
     request = {"model": "test-model", "messages": [{"role": "user", "content": "Question"}]}
 
@@ -133,7 +133,7 @@ def test_official_async_client_preserves_chat_completion(tmp_path, monkeypatch) 
 
         monkeypatch.setattr(client.chat.completions, "create", create)
         monkeypatch.setattr(client.responses, "create", create_response)
-        cache = SemanticCache(tmp_path / "openai-async-sdk.db", embedding_provider=DeterministicEmbeddings())
+        cache = Waggle(tmp_path / "openai-async-sdk.db", embedding_provider=DeterministicEmbeddings())
         cached = wrap_openai(client, cache)
         request = {"model": "test-model", "messages": [{"role": "user", "content": "Question"}]}
 

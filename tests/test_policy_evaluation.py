@@ -5,9 +5,9 @@ import json
 import pytest
 from conftest import DeterministicEmbeddings
 
-from semcache import SemanticCache
-from semcache.cli import main
-from semcache.evaluation import EvaluationPolicy, LabeledPair, evaluate_policies, standard_policies
+from waggle import Waggle
+from waggle.cli import main
+from waggle.evaluation import EvaluationPolicy, LabeledPair, evaluate_policies, standard_policies
 
 
 def test_policy_evaluation_compares_exact_semantic_and_verified() -> None:
@@ -84,8 +84,8 @@ def test_evaluate_policies_cli_supports_domains_and_risk(tmp_path, capsys, monke
         encoding="utf-8",
     )
     monkeypatch.setattr(
-        "semcache.cli._cache",
-        lambda args: SemanticCache(tmp_path / "cli.db", embedding_provider=DeterministicEmbeddings()),
+        "waggle.cli._cache",
+        lambda args: Waggle(tmp_path / "cli.db", embedding_provider=DeterministicEmbeddings()),
     )
 
     assert main(["--database", str(tmp_path / "cache.db"), "evaluate-policies", str(dataset), "--thresholds", "0.0"]) == 0

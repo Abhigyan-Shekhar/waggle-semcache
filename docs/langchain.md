@@ -1,22 +1,22 @@
 # LangChain integration
 
-SemCache implements LangChain's native `BaseCache` interface. Register it once as
+Waggle implements LangChain's native `BaseCache` interface. Register it once as
 the global LLM cache and existing `invoke` and `ainvoke` call sites can remain
 unchanged.
 
 ```bash
-pip install 'waggle-semcache[langchain,local]'
+pip install 'waggle-cache[langchain,local]'
 ```
 
 ```python
 from langchain_core.globals import set_llm_cache
 
-from semcache import SemanticCache
-from semcache.embeddings import LocalEmbeddingProvider
-from semcache.integrations.langchain import SemCacheLangChainCache
+from waggle import Waggle
+from waggle.embeddings import LocalEmbeddingProvider
+from waggle.integrations.langchain import WaggleLangChainCache
 
-cache = SemanticCache("./cache.db", embedding_provider=LocalEmbeddingProvider())
-set_llm_cache(SemCacheLangChainCache(cache))
+cache = Waggle("./cache.db", embedding_provider=LocalEmbeddingProvider())
+set_llm_cache(WaggleLangChainCache(cache))
 
 # Existing LangChain model code needs no cache-specific wrapper.
 answer = model.invoke("Explain gradient descent")
@@ -26,18 +26,18 @@ The adapter also works as a per-model cache anywhere LangChain accepts a
 `BaseCache` instance:
 
 ```python
-model = SomeLangChainModel(cache=SemCacheLangChainCache(cache), ...)
+model = SomeLangChainModel(cache=WaggleLangChainCache(cache), ...)
 ```
 
 ## Cache identity and safety
 
 LangChain supplies two values to every cache implementation:
 
-- `prompt`, the serialized text or chat prompt, is SemCache's semantic key.
+- `prompt`, the serialized text or chat prompt, is Waggle's semantic key.
 - `llm_string`, the full model and invocation configuration, is a strict context
   boundary.
 
-SemCache fingerprints `llm_string` with SHA-256 and does not persist the raw
+Waggle fingerprints `llm_string` with SHA-256 and does not persist the raw
 configuration. The adapter enforces that fingerprint as both context and a metadata
 filter, so the boundary remains strict even when the underlying cache uses custom
 `context_fields`. A different model, temperature, stop sequence, or other invocation
@@ -49,7 +49,7 @@ are invalidated, and become cache misses. `clear()` removes only the adapter's
 configured namespace.
 
 ```python
-langchain_cache = SemCacheLangChainCache(
+langchain_cache = WaggleLangChainCache(
     cache,
     namespace="support-agent",
     ttl=3600,

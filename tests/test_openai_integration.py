@@ -8,9 +8,9 @@ from typing import Any
 import pytest
 from conftest import DeterministicEmbeddings
 
-from semcache import CachePolicyDecision, CacheRequest, SemanticCache
-from semcache.integrations.openai import OpenAIChatCache
-from semcache.serialization import SerializationError
+from waggle import CachePolicyDecision, CacheRequest, Waggle
+from waggle.integrations.openai import OpenAIChatCache
+from waggle.serialization import SerializationError
 
 
 @dataclass
@@ -51,8 +51,8 @@ class AsyncFakeCompletions:
         )
 
 
-def adapter(tmp_path, resource: Any | None = None, **kwargs: Any) -> tuple[SemanticCache, Any, OpenAIChatCache]:
-    cache = SemanticCache(tmp_path / "openai.db", embedding_provider=DeterministicEmbeddings())
+def adapter(tmp_path, resource: Any | None = None, **kwargs: Any) -> tuple[Waggle, Any, OpenAIChatCache]:
+    cache = Waggle(tmp_path / "openai.db", embedding_provider=DeterministicEmbeddings())
     completions = resource or FakeCompletions()
     return cache, completions, OpenAIChatCache(cache, completions, **kwargs)
 
@@ -120,7 +120,7 @@ def test_transport_timeout_does_not_change_cache_identity(tmp_path) -> None:
 
 
 def test_provider_identity_prevents_cross_provider_hits(tmp_path) -> None:
-    cache = SemanticCache(tmp_path / "openai.db", embedding_provider=DeterministicEmbeddings())
+    cache = Waggle(tmp_path / "openai.db", embedding_provider=DeterministicEmbeddings())
     openai_resource = FakeCompletions()
     azure_resource = FakeCompletions()
     openai_chat = OpenAIChatCache(cache, openai_resource, provider_id="openai")

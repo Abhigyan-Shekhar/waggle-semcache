@@ -3,11 +3,11 @@ import os
 import time
 from contextlib import suppress
 
-from semcache import SemanticCache
+from waggle import Waggle
 
 
 def _worker(path, counter, start, output):
-    cache = SemanticCache(
+    cache = Waggle(
         path,
         cross_process_singleflight=True,
         lease_ttl=0.15,
@@ -25,7 +25,7 @@ def _worker(path, counter, start, output):
 
 
 def _eviction_worker(path, prefix, start, output):
-    cache = SemanticCache(path, max_entries=20)
+    cache = Waggle(path, max_entries=20)
     start.wait()
     try:
         for index in range(25):
@@ -36,7 +36,7 @@ def _eviction_worker(path, prefix, start, output):
 
 
 def _crash_with_lease(path, acquired):
-    cache = SemanticCache(path)
+    cache = Waggle(path)
     assert cache.storage.try_acquire_lease("crash-key", "crashed-owner", 0.1)
     acquired.set()
     os._exit(0)
@@ -63,7 +63,7 @@ def test_cross_process_singleflight_runs_one_computation(tmp_path):
 
 
 def test_expired_lease_can_be_taken_over(tmp_path):
-    cache = SemanticCache(tmp_path / "lease.db")
+    cache = Waggle(tmp_path / "lease.db")
     assert cache.storage.try_acquire_lease("key", "owner-a", 0.03)
     assert not cache.storage.try_acquire_lease("key", "owner-b", 0.03)
 
@@ -83,7 +83,7 @@ def test_lease_recovers_after_owner_process_crashes(tmp_path):
     process.join(timeout=5)
 
     time.sleep(0.12)
-    cache = SemanticCache(path)
+    cache = Waggle(path)
     assert cache.storage.try_acquire_lease("crash-key", "new-owner", 1.0)
 
 
@@ -100,14 +100,14 @@ def test_storage_budget_holds_under_concurrent_process_writers(tmp_path):
     for process in processes:
         process.join(timeout=10)
 
-    cache = SemanticCache(path, max_entries=20)
+    cache = Waggle(path, max_entries=20)
     assert errors == [None] * 4
     assert cache.stats()["entries"] <= 20
     assert all(process.exitcode == 0 for process in processes)
 
 
 def test_failed_compute_releases_lease(tmp_path):
-    cache = SemanticCache(
+    cache = Waggle(
         tmp_path / "failure.db",
         cross_process_singleflight=True,
         lease_poll_interval=0.01,

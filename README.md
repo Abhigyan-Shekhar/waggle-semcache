@@ -1,10 +1,10 @@
 <p align="center">
   <a href="https://github.com/Abhigyan-Shekhar/Waggle-mcp">
-    <img src="https://raw.githubusercontent.com/Abhigyan-Shekhar/semcache/main/assets/waggle-logo.png" alt="Waggle" width="260" />
+    <img src="https://raw.githubusercontent.com/Abhigyan-Shekhar/waggle/main/assets/waggle-logo.png" alt="Waggle" width="260" />
   </a>
 </p>
 
-<h1 align="center">SemCache by Waggle</h1>
+<h1 align="center">Waggle</h1>
 
 <p align="center">
   <strong>Built by <a href="https://github.com/Abhigyan-Shekhar">Abhigyan Shekhar</a></strong>
@@ -25,13 +25,13 @@ Reuse expensive AI computations when requests are semantically equivalent—with
 ## Quick start
 
 ```bash
-pip install waggle-semcache
+pip install waggle-cache
 ```
 
 ```python
-from semcache import SemanticCache
+from waggle import Waggle
 
-cache = SemanticCache("./cache.db")
+cache = Waggle("./cache.db")
 answer = cache.get_or_compute(
     key="Explain gradient descent",
     compute=lambda: expensive_llm_call(),
@@ -44,14 +44,14 @@ The base package uses only the Python standard library and starts in exact-only 
 For local semantic matching, install the optional provider and configure it explicitly:
 
 ```bash
-pip install "waggle-semcache[local]"
+pip install "waggle-cache[local]"
 ```
 
 ```python
-from semcache import SemanticCache
-from semcache.embeddings import LocalEmbeddingProvider
+from waggle import Waggle
+from waggle.embeddings import LocalEmbeddingProvider
 
-cache = SemanticCache(
+cache = Waggle(
     "./cache.db",
     embedding_provider=LocalEmbeddingProvider(),
 )
@@ -61,14 +61,14 @@ cache = SemanticCache(
 
 The bundled local provider is pinned to MiniLM revision `1110a243fdf4706b3f48f1d95db1a4f5529b4d41` so persisted vectors have reproducible identity. Custom unpinned models are explicitly stored with an `@unversioned` identity.
 
-When `semantic` is omitted, SemCache enables semantic lookup only when an embedding provider is configured. Passing `semantic=True` without a provider raises `MissingEmbeddingProviderError` instead of silently pretending to perform semantic matching.
+When `semantic` is omitted, Waggle enables semantic lookup only when an embedding provider is configured. Passing `semantic=True` without a provider raises `MissingEmbeddingProviderError` instead of silently pretending to perform semantic matching.
 
 ## Bounded local storage
 
 Production caches should not grow forever. Configure entry and/or logical-byte budgets directly on the cache:
 
 ```python
-cache = SemanticCache(
+cache = Waggle(
     "./cache.db",
     max_entries=10_000,
     max_size_mb=500,
@@ -80,7 +80,7 @@ Every insertion purges expired and invalidated rows, commits the new entries, an
 
 ## Safe semantic reuse
 
-Nearest does not mean reusable. SemCache first tries a normalized exact lookup, then embeds on an exact miss. Semantic candidates must pass every configured gate:
+Nearest does not mean reusable. Waggle first tries a normalized exact lookup, then embeds on an exact miss. Semantic candidates must pass every configured gate:
 
 1. same namespace and embedding model;
 2. similarity threshold;
@@ -103,15 +103,15 @@ for candidate in result.candidates:
     print(candidate.similarity, candidate.accepted, candidate.reason)
 ```
 
-Context is canonicalized and SHA-256 fingerprinted; raw context is not stored. Configure `context_fields` or `ignore_context_fields` on `SemanticCache` to define compatibility. A missing context and a supplied context are intentionally different.
+Context is canonicalized and SHA-256 fingerprinted; raw context is not stored. Configure `context_fields` or `ignore_context_fields` on `Waggle` to define compatibility. A missing context and a supplied context are intentionally different.
 
 ### Application cache policies
 
 Similarity cannot determine whether a workload is cacheable or which business fields must remain identical. Supply a policy to bypass unsafe requests and extract structured reuse invariants before any cache lookup:
 
 ```python
-from semcache import CachePolicyDecision, CacheRequest, SemanticCache
-from semcache.embeddings import LocalEmbeddingProvider
+from waggle import CachePolicyDecision, CacheRequest, Waggle
+from waggle.embeddings import LocalEmbeddingProvider
 
 
 def support_policy(request: CacheRequest) -> CachePolicyDecision:
@@ -128,7 +128,7 @@ def support_policy(request: CacheRequest) -> CachePolicyDecision:
     )
 
 
-cache = SemanticCache(
+cache = Waggle(
     "./cache.db",
     embedding_provider=LocalEmbeddingProvider(),
     policy=support_policy,
@@ -142,19 +142,19 @@ Policies may also be supplied per call or decorator with `policy=...`. An explic
 
 ## OpenAI-compatible integration
 
-Bring the provider client configured by your application; the base SemCache installation adds no OpenAI SDK dependency:
+Bring the provider client configured by your application; the base Waggle installation adds no OpenAI SDK dependency:
 
 ```python
 from openai import OpenAI
 
-from semcache import SemanticCache
-from semcache.embeddings import LocalEmbeddingProvider
-from semcache.integrations.openai import wrap_openai
+from waggle import Waggle
+from waggle.embeddings import LocalEmbeddingProvider
+from waggle.integrations.openai import wrap_openai
 
 client = OpenAI()
 client = wrap_openai(
     client,
-    SemanticCache("./cache.db", embedding_provider=LocalEmbeddingProvider()),
+    Waggle("./cache.db", embedding_provider=LocalEmbeddingProvider()),
 )
 
 response = client.chat.completions.create(
@@ -168,21 +168,21 @@ Existing call sites keep the same `client.chat.completions.create(...)` and `cli
 
 ## LangChain integration
 
-Register SemCache through LangChain's native global cache hook; existing model calls do not change:
+Register Waggle through LangChain's native global cache hook; existing model calls do not change:
 
 ```bash
-pip install 'waggle-semcache[langchain,local]'
+pip install 'waggle-cache[langchain,local]'
 ```
 
 ```python
 from langchain_core.globals import set_llm_cache
 
-from semcache import SemanticCache
-from semcache.embeddings import LocalEmbeddingProvider
-from semcache.integrations.langchain import SemCacheLangChainCache
+from waggle import Waggle
+from waggle.embeddings import LocalEmbeddingProvider
+from waggle.integrations.langchain import WaggleLangChainCache
 
-cache = SemanticCache("./cache.db", embedding_provider=LocalEmbeddingProvider())
-set_llm_cache(SemCacheLangChainCache(cache))
+cache = Waggle("./cache.db", embedding_provider=LocalEmbeddingProvider())
+set_llm_cache(WaggleLangChainCache(cache))
 answer = model.invoke("Explain gradient descent")
 ```
 
@@ -190,20 +190,20 @@ The adapter implements `BaseCache` sync and async methods, preserves native `Gen
 
 ## LiteLLM integration
 
-Enable SemCache once, then keep existing LiteLLM completion calls unchanged:
+Enable Waggle once, then keep existing LiteLLM completion calls unchanged:
 
 ```bash
-pip install 'waggle-semcache[litellm,local]'
+pip install 'waggle-cache[litellm,local]'
 ```
 
 ```python
 import litellm
 
-from semcache import SemanticCache
-from semcache.embeddings import LocalEmbeddingProvider
-from semcache.integrations.litellm import enable_litellm
+from waggle import Waggle
+from waggle.embeddings import LocalEmbeddingProvider
+from waggle.integrations.litellm import enable_litellm
 
-cache = SemanticCache("./cache.db", embedding_provider=LocalEmbeddingProvider())
+cache = Waggle("./cache.db", embedding_provider=LocalEmbeddingProvider())
 enable_litellm(cache)
 response = litellm.completion(model="openai/gpt-4.1-mini", messages=[...])
 ```
@@ -227,7 +227,7 @@ cache.stats()
 cache.vacuum()
 ```
 
-`get()` always returns a `CacheResult`. `get_or_compute()` returns the cached/computed value by default; use `return_result=True` for provenance. Values and metadata must be JSON serializable. SemCache never uses pickle.
+`get()` always returns a `CacheResult`. `get_or_compute()` returns the cached/computed value by default; use `return_result=True` for provenance. Values and metadata must be JSON serializable. Waggle never uses pickle.
 
 ### Decorators
 
@@ -260,7 +260,7 @@ Blocking SQLite and embedding work runs off the event loop. The awaited computat
 For Gunicorn, multiprocessing, and other multi-worker deployments, opt into SQLite-backed leases:
 
 ```python
-cache = SemanticCache(
+cache = Waggle(
     "./cache.db",
     cross_process_singleflight=True,
     lease_ttl=60,
@@ -274,11 +274,11 @@ Lease acquisition and renewal use short transactions; the expensive computation 
 The default exact cosine backend is dependency-free and deterministic. For large namespaces, install the optional persistent HNSW backend:
 
 ```bash
-pip install 'waggle-semcache[ann,local]'
+pip install 'waggle-cache[ann,local]'
 ```
 
 ```python
-cache = SemanticCache(
+cache = Waggle(
     "./cache.db",
     embedding_provider=LocalEmbeddingProvider(),
     index_backend="hnsw",
@@ -294,17 +294,17 @@ An embedding computation cache maps an exact text to its previous vector. A sema
 ## CLI
 
 ```bash
-semcache -d ./cache.db stats
-semcache -d ./cache.db namespaces
-semcache -d ./cache.db inspect "How does binary search work?" --namespace docs
-semcache -d ./cache.db clear --namespace support
-semcache -d ./cache.db clear-expired
-semcache -d ./cache.db vacuum
-semcache -d ./cache.db rebuild-index
-semcache -d ./cache.db doctor
-semcache -d ./cache.db --index-backend hnsw rebuild-index
-semcache -d ./cache.db benchmark-thresholds benchmarks/paraphrases.json
-semcache -d ./cache.db evaluate-policies benchmarks/policy_cases.json --thresholds 0.80 0.85 0.90
+waggle -d ./cache.db stats
+waggle -d ./cache.db namespaces
+waggle -d ./cache.db inspect "How does binary search work?" --namespace docs
+waggle -d ./cache.db clear --namespace support
+waggle -d ./cache.db clear-expired
+waggle -d ./cache.db vacuum
+waggle -d ./cache.db rebuild-index
+waggle -d ./cache.db doctor
+waggle -d ./cache.db --index-backend hnsw rebuild-index
+waggle -d ./cache.db benchmark-thresholds benchmarks/paraphrases.json
+waggle -d ./cache.db evaluate-policies benchmarks/policy_cases.json --thresholds 0.80 0.85 0.90
 ```
 
 ## Storage, privacy, and recovery
@@ -332,7 +332,7 @@ pytest
 ruff check .
 ```
 
-See [architecture](docs/architecture.md) and [migrations](docs/migrations.md). SemCache by Waggle is built by [Abhigyan Shekhar](https://github.com/Abhigyan-Shekhar) and inspired by lessons learned while building [Waggle](https://github.com/Abhigyan-Shekhar/Waggle-mcp), a local-first persistent memory system for AI agents. SemCache is standalone, has no Waggle runtime dependency, and contains no copied knowledge-graph architecture or source code.
+See [architecture](docs/architecture.md) and [migrations](docs/migrations.md). Waggle is built by [Abhigyan Shekhar](https://github.com/Abhigyan-Shekhar). This Python cache library is standalone from [Waggle MCP](https://github.com/Abhigyan-Shekhar/Waggle-mcp): it has no MCP runtime dependency and does not reuse the memory engine's knowledge-graph architecture or source code.
 
 ## License
 

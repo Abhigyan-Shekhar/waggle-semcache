@@ -1,20 +1,20 @@
 # LiteLLM integration
 
-SemCache implements LiteLLM's native cache-backend interface. Enable it once and
+Waggle implements LiteLLM's native cache-backend interface. Enable it once and
 existing synchronous and asynchronous completion call sites remain unchanged.
 
 ```bash
-pip install 'waggle-semcache[litellm,local]'
+pip install 'waggle-cache[litellm,local]'
 ```
 
 ```python
 import litellm
 
-from semcache import SemanticCache
-from semcache.embeddings import LocalEmbeddingProvider
-from semcache.integrations.litellm import enable_litellm
+from waggle import Waggle
+from waggle.embeddings import LocalEmbeddingProvider
+from waggle.integrations.litellm import enable_litellm
 
-cache = SemanticCache("./cache.db", embedding_provider=LocalEmbeddingProvider())
+cache = Waggle("./cache.db", embedding_provider=LocalEmbeddingProvider())
 enable_litellm(cache)
 
 response = litellm.completion(
@@ -29,7 +29,7 @@ native `ModelResponse` type on misses and cache hits.
 For applications that prefer explicit global assignment:
 
 ```python
-from semcache.integrations.litellm import make_litellm_cache
+from waggle.integrations.litellm import make_litellm_cache
 
 litellm.cache = make_litellm_cache(cache)
 ```
@@ -37,7 +37,7 @@ litellm.cache = make_litellm_cache(cache)
 ## Identity and safety
 
 LiteLLM generates a cache scope from provider, model, generation parameters, and
-tenant scope while excluding the prompt for semantic backends. SemCache uses that
+tenant scope while excluding the prompt for semantic backends. Waggle uses that
 scope as a strict fingerprinted boundary. For chat completions, the final text user
 message becomes the semantic key and the preceding conversation remains part of the
 fingerprinted context. The adapter also enforces hashed scope and context metadata,
@@ -63,7 +63,7 @@ enable_litellm(
 ```
 
 Use `semantic=False` for exact-only matching. Set `default_on=False` to require
-LiteLLM's per-request `cache={"use-cache": True}` opt-in. SemCache policies can
+LiteLLM's per-request `cache={"use-cache": True}` opt-in. Waggle policies can
 bypass unsafe requests, and TTL, verifier, HNSW, and inspectable match decisions
 continue to apply.
 

@@ -13,7 +13,7 @@ from langchain_core.load import dumps as langchain_dumps
 from langchain_core.load import loads as langchain_loads
 from langchain_core.outputs import Generation
 
-from ..cache import SemanticCache
+from ..cache import Waggle
 from ..models import CacheResult
 from ..policy import CachePolicy
 
@@ -33,17 +33,17 @@ def _deserialize_generation(payload: str) -> Generation:
     return value
 
 
-class SemCacheLangChainCache(BaseCache):
-    """A native LangChain cache backed by :class:`SemanticCache`.
+class WaggleLangChainCache(BaseCache):
+    """A native LangChain cache backed by :class:`Waggle`.
 
     LangChain supplies the serialized prompt as the semantic key and its complete
-    LLM configuration string as context. The context is fingerprinted by SemCache,
+    LLM configuration string as context. The context is fingerprinted by Waggle,
     so different models or invocation settings cannot share a cached generation.
     """
 
     def __init__(
         self,
-        cache: SemanticCache,
+        cache: Waggle,
         *,
         namespace: str = "langchain",
         ttl: float | None = None,
@@ -157,8 +157,8 @@ class SemCacheLangChainCache(BaseCache):
         await asyncio.to_thread(self.cache.clear, namespace=self.namespace)
 
     def explain(self, prompt: str, llm_string: str) -> CacheResult:
-        """Expose SemCache's match decision for a LangChain request."""
+        """Expose Waggle's match decision for a LangChain request."""
         return self.cache.explain(prompt, **self._lookup_options(llm_string))
 
 
-__all__ = ["SemCacheLangChainCache"]
+__all__ = ["WaggleLangChainCache"]

@@ -8,11 +8,11 @@ pytest.importorskip("hnswlib")
 
 from conftest import DeterministicEmbeddings
 
-from semcache import SemanticCache
+from waggle import Waggle
 
 
-def make_cache(path: Path) -> SemanticCache:
-    return SemanticCache(
+def make_cache(path: Path) -> Waggle:
+    return Waggle(
         path,
         embedding_provider=DeterministicEmbeddings(),
         similarity_threshold=0.65,
