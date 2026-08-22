@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.4.1 — 2026-08-22
+
+- Fix the Waggle logo on PyPI by using a commit-pinned public asset URL with explicit display dimensions.
+
 ## 0.4.0 — 2026-08-22
 
 - Make `pip install waggle-cache` a dependency-free core package that no longer installs Sentence Transformers, Torch, or Transformers.

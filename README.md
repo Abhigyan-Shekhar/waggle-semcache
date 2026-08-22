@@ -1,6 +1,11 @@
 <p align="center">
   <a href="https://github.com/Abhigyan-Shekhar/Waggle-SemCache">
-    <img src="https://raw.githubusercontent.com/Abhigyan-Shekhar/Waggle-SemCache/main/assets/waggle-logo.png" alt="Waggle logo" width="520" />
+    <img
+      src="https://raw.githubusercontent.com/Abhigyan-Shekhar/semcache/01a5033a4db5056c57c283d4fec633d783b6f2ed/assets/waggle-logo.png"
+      alt="Waggle"
+      width="520"
+      height="202"
+    />
   </a>
 </p>
 
