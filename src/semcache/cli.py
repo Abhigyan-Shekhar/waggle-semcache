@@ -38,7 +38,9 @@ def _load_pairs(path: Path) -> list[LabeledPair]:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="semcache", description="Inspect and maintain a local SemCache database.")
+    parser = argparse.ArgumentParser(
+        prog="semcache", description="Inspect and maintain a local SemCache by Waggle database."
+    )
     parser.add_argument("--database", "-d", default="./cache.db", help="SQLite database path")
     parser.add_argument(
         "--index-backend", choices=("exact", "hnsw"), default="exact", help="Semantic candidate index backend"

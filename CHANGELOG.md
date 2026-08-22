@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Brand the project as **SemCache by Waggle**, add the official Waggle logo, and credit builder Abhigyan Shekhar.
 - Add a native LiteLLM semantic-cache backend and one-call global setup for unchanged `completion`/`acompletion` usage.
 - Preserve LiteLLM `ModelResponse` values while isolating provider/model settings and conversation history.
 - Add an optional `semcache[litellm]` extra, real no-network LiteLLM tests, documentation, and dedicated CI coverage.

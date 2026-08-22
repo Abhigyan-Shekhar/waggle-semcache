@@ -1,4 +1,14 @@
-# SemCache
+<p align="center">
+  <a href="https://github.com/Abhigyan-Shekhar/Waggle-mcp">
+    <img src="https://raw.githubusercontent.com/Abhigyan-Shekhar/semcache/main/assets/waggle-logo.png" alt="Waggle" width="260" />
+  </a>
+</p>
+
+<h1 align="center">SemCache by Waggle</h1>
+
+<p align="center">
+  <strong>Built by <a href="https://github.com/Abhigyan-Shekhar">Abhigyan Shekhar</a></strong>
+</p>
 
 Local semantic caching for LLMs, RAG pipelines, and AI agents.
 
@@ -258,7 +268,7 @@ pytest
 ruff check .
 ```
 
-See [architecture](docs/architecture.md) and [migrations](docs/migrations.md). Inspired by lessons learned while building Waggle, a local-first persistent memory system for AI agents. SemCache is standalone, has no Waggle runtime dependency, and contains no copied knowledge-graph architecture or source code.
+See [architecture](docs/architecture.md) and [migrations](docs/migrations.md). SemCache by Waggle is built by [Abhigyan Shekhar](https://github.com/Abhigyan-Shekhar) and inspired by lessons learned while building [Waggle](https://github.com/Abhigyan-Shekhar/Waggle-mcp), a local-first persistent memory system for AI agents. SemCache is standalone, has no Waggle runtime dependency, and contains no copied knowledge-graph architecture or source code.
 
 ## License
 
