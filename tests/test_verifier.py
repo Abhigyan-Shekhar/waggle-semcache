@@ -29,6 +29,8 @@ def test_deterministic_verifier_preserves_real_paraphrases():
         ("Deploy commit ab12cd", "Deploy commit ef34gh"),
         ("Include archived records", "Do not include archived records"),
         ("Use version 12", "Use version 13"),
+        ("What is the unrealized gain?", "What is the realized gain?"),
+        ("Post a debit to cash", "Post a credit to cash"),
     ],
 )
 def test_deterministic_verifier_rejects_high_impact_lexical_changes(left, right):

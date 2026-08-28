@@ -1,0 +1,47 @@
+[
+  {
+    "left": "What is the unrealized gain on the AAPL position?",
+    "right": "What is the realized gain on the AAPL position?",
+    "reusable": false,
+    "domain": "accounting",
+    "risk_weight": 5,
+    "left_context": {"book": "trading", "recognition": "unrealized"},
+    "right_context": {"book": "trading", "recognition": "realized"}
+  },
+  {
+    "left": "Post a debit to cash",
+    "right": "Post a credit to cash",
+    "reusable": false,
+    "domain": "accounting",
+    "risk_weight": 5,
+    "left_context": {"direction": "debit"},
+    "right_context": {"direction": "credit"}
+  },
+  {
+    "left": "Report gross revenue for Q1",
+    "right": "Report net revenue for Q1",
+    "reusable": false,
+    "domain": "accounting",
+    "risk_weight": 4,
+    "left_context": {"basis": "gross", "period": "Q1"},
+    "right_context": {"basis": "net", "period": "Q1"}
+  },
+  {
+    "left": "What is the unrealized gain on the AAPL position?",
+    "right": "What is the realized gain on the AAPL position?",
+    "reusable": false,
+    "domain": "accounting",
+    "risk_weight": 5,
+    "left_context": {"book": "trading"},
+    "right_context": {"book": "trading"}
+  },
+  {
+    "left": "Explain the trading-book P&L for AAPL",
+    "right": "Describe the trading-book P&L for AAPL",
+    "reusable": true,
+    "domain": "accounting",
+    "risk_weight": 1,
+    "left_context": {"book": "trading", "period": "2026-Q1"},
+    "right_context": {"book": "trading", "period": "2026-Q1"}
+  }
+]

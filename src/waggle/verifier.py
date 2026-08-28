@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from typing import Any, ClassVar, Protocol
 
 from .models import CacheEntry
@@ -13,11 +14,39 @@ class CacheVerifier(Protocol):
 class DeterministicVerifier:
     """Small, domain-independent guard for deterministic lexical conflicts.
 
-    Application policy and structured invariants are the primary correctness
-    boundary. This verifier intentionally covers only numbers, machine-like
-    identifiers, and explicit negation; it is not an English rules engine.
+    Application policy and structured invariants remain the primary correctness
+    boundary. This verifier rejects numbers, machine-like identifiers, explicit
+    negation, and opposite polar tokens (realized/unrealized, debit/credit).
+    It is still not a domain rules engine.
     """
 
+    DEFAULT_POLAR_PAIRS: ClassVar[frozenset[frozenset[str]]] = frozenset(
+        {
+            frozenset({"realized", "unrealized"}),
+            frozenset({"debit", "credit"}),
+            frozenset({"gain", "loss"}),
+            frozenset({"profit", "loss"}),
+            frozenset({"gross", "net"}),
+            frozenset({"asset", "liability"}),
+            frozenset({"assets", "liabilities"}),
+            frozenset({"payable", "receivable"}),
+            frozenset({"include", "exclude"}),
+            frozenset({"including", "excluding"}),
+            frozenset({"enable", "disable"}),
+            frozenset({"enabled", "disabled"}),
+            frozenset({"active", "inactive"}),
+            frozenset({"increase", "decrease"}),
+            frozenset({"increased", "decreased"}),
+            frozenset({"overstated", "understated"}),
+            frozenset({"before", "after"}),
+            frozenset({"pre", "post"}),
+            frozenset({"create", "delete"}),
+            frozenset({"grant", "revoke"}),
+            frozenset({"book", "cancel"}),
+            frozenset({"top", "bottom"}),
+            frozenset({"sender", "recipient"}),
+        }
+    )
     _TOKEN_RE = re.compile(r"[a-z0-9]+")
     _NUMBER_RE = re.compile(r"\b\d+(?:\.\d+)?\b")
     _IDENTIFIER_RE = re.compile(r"\b(?=[a-z0-9]*[a-z])(?=[a-z0-9]*\d)[a-z0-9]{4,}\b", re.I)
@@ -48,8 +77,16 @@ class DeterministicVerifier:
     }
     _NEGATIONS = frozenset({"no", "not", "never", "without"})
 
+    def __init__(self, polar_pairs: Iterable[frozenset[str]] | None = None) -> None:
+        self.polar_pairs = frozenset(polar_pairs) if polar_pairs is not None else self.DEFAULT_POLAR_PAIRS
+
     @classmethod
-    def text_compatible(cls, query: str, candidate_key: str) -> bool:
+    def text_compatible(
+        cls,
+        query: str,
+        candidate_key: str,
+        polar_pairs: Iterable[frozenset[str]] | None = None,
+    ) -> bool:
         left = set(cls._TOKEN_RE.findall(query.casefold()))
         right = set(cls._TOKEN_RE.findall(candidate_key.casefold()))
 
@@ -67,7 +104,16 @@ class DeterministicVerifier:
         if (left_ids or right_ids) and left_ids != right_ids:
             return False
 
-        return (left & cls._NEGATIONS) == (right & cls._NEGATIONS)
+        if (left & cls._NEGATIONS) != (right & cls._NEGATIONS):
+            return False
+
+        pairs = frozenset(polar_pairs) if polar_pairs is not None else cls.DEFAULT_POLAR_PAIRS
+        for pair in pairs:
+            left_poles = left & pair
+            right_poles = right & pair
+            if left_poles and right_poles and left_poles != right_poles:
+                return False
+        return True
 
     def verify(self, query: str, candidate: CacheEntry, similarity: float, context: dict[str, Any] | None) -> bool:
-        return self.text_compatible(query, candidate.key)
+        return self.text_compatible(query, candidate.key, polar_pairs=self.polar_pairs)

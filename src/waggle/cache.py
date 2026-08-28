@@ -9,16 +9,24 @@ import time
 import uuid
 import warnings
 from collections.abc import Awaitable, Callable, Iterable, Mapping
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from functools import wraps
 from pathlib import Path
 from typing import Any, Literal, TypeVar, cast
 
 from .embeddings import DEFAULT_MODEL_NAME, DEFAULT_MODEL_REVISION, EmbeddingProvider
-from .exceptions import MissingEmbeddingProviderError
-from .fingerprint import context_fingerprint, invariant_fingerprint, normalize_key
+from .exceptions import IncompleteContextError, MissingEmbeddingProviderError
+from .fingerprint import (
+    context_fingerprint,
+    invariant_fingerprint,
+    missing_context_fields,
+    normalize_key,
+    redact_mapping,
+    selected_context,
+)
 from .index import HNSWVectorIndex, LocalVectorIndex
-from .models import CacheEntry, CacheResult, CandidateExplanation
+from .models import CacheEntry, CacheResult, CandidateExplanation, MatchType
 from .policy import CachePolicy, CachePolicyDecision, CacheRequest
 from .storage import SCHEMA_VERSION, SQLiteStorage
 from .verifier import CacheVerifier, DeterministicVerifier
@@ -50,6 +58,13 @@ class Waggle:
         cross_process_singleflight: bool = False,
         lease_ttl: float = 60.0,
         lease_poll_interval: float = 0.05,
+        required_context_fields: Iterable[str] = (),
+        strict_context: bool = False,
+        min_similarity_gap: float = 0.0,
+        store_context: bool = False,
+        audit_lookups: bool = False,
+        audit_redact_fields: Iterable[str] = (),
+        audit_max_rows: int | None = 10_000,
     ) -> None:
         if not 0.0 <= similarity_threshold <= 1.0:
             raise ValueError("similarity_threshold must be between 0 and 1.")
@@ -71,6 +86,12 @@ class Waggle:
             raise ValueError("lease_ttl must be greater than 0.")
         if lease_poll_interval <= 0:
             raise ValueError("lease_poll_interval must be greater than 0.")
+        if not 0.0 <= min_similarity_gap <= 1.0:
+            raise ValueError("min_similarity_gap must be between 0 and 1.")
+        if audit_max_rows is not None and audit_max_rows < 1:
+            raise ValueError("audit_max_rows must be at least 1 or None.")
+        if strict_context and context_fields is None:
+            raise ValueError("strict_context requires context_fields to declare the reuse schema.")
         max_size_bytes = int(max_size_mb * 1024 * 1024) if max_size_mb is not None else None
         if max_size_bytes is not None and max_size_bytes < 1:
             raise ValueError("max_size_mb must represent at least one byte.")
@@ -95,6 +116,17 @@ class Waggle:
         self.default_ttl = default_ttl
         self.context_fields = tuple(context_fields) if context_fields is not None else None
         self.ignore_context_fields = tuple(ignore_context_fields)
+        required = tuple(required_context_fields)
+        if strict_context:
+            declared = self.context_fields or ()
+            required = tuple(dict.fromkeys((*required, *declared)))
+        self.required_context_fields = required
+        self.strict_context = strict_context
+        self.min_similarity_gap = min_similarity_gap
+        self.store_context = store_context
+        self.audit_lookups = audit_lookups
+        self.audit_redact_fields = tuple(audit_redact_fields)
+        self.audit_max_rows = audit_max_rows
         self.verifier = verifier or DeterministicVerifier()
         self.policy = policy
         self.max_semantic_candidates = max_semantic_candidates
@@ -140,6 +172,131 @@ class Waggle:
         if not isinstance(decision, CachePolicyDecision):
             raise TypeError("Cache policies must return CachePolicyDecision.")
         return decision
+
+    def _incomplete_context_reason(self, context: Mapping[str, Any] | None) -> str | None:
+        missing = missing_context_fields(context, self.required_context_fields)
+        if missing:
+            return "incomplete context: missing " + ", ".join(missing)
+        return None
+
+    def _stored_payloads(
+        self,
+        context: Mapping[str, Any] | None,
+        decision: CachePolicyDecision,
+    ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+        if not self.store_context:
+            return None, None
+        stored_context = redact_mapping(
+            selected_context(context, fields=self.context_fields, ignore_fields=self.ignore_context_fields),
+            self.audit_redact_fields,
+        )
+        invariant_payload: dict[str, Any] | None = None
+        if decision.invariants or decision.policy_version is not None:
+            invariant_payload = dict(decision.invariants)
+            if decision.policy_version is not None:
+                invariant_payload["policy_version"] = decision.policy_version
+            invariant_payload = redact_mapping(invariant_payload, self.audit_redact_fields)
+        return stored_context, invariant_payload
+
+    def _query_audit_context(self, context: Mapping[str, Any] | None) -> dict[str, Any] | None:
+        payload = selected_context(context, fields=self.context_fields, ignore_fields=self.ignore_context_fields)
+        return redact_mapping(payload, self.audit_redact_fields)
+
+    @staticmethod
+    def _value_conflict(
+        passing: list[tuple[CacheEntry, float]],
+        *,
+        min_similarity_gap: float,
+    ) -> str | None:
+        if len(passing) < 2:
+            return None
+        from .serialization import dumps
+
+        ordered = sorted(passing, key=lambda item: item[1], reverse=True)
+        best_similarity = ordered[0][1]
+        cluster = (
+            ordered
+            if min_similarity_gap <= 0
+            else [item for item in ordered if item[1] >= best_similarity - min_similarity_gap]
+        )
+        values = {dumps(entry.value) for entry, _ in cluster}
+        if len(values) > 1:
+            return "ambiguous candidates"
+        return None
+
+    def _finish_get(
+        self,
+        *,
+        started: float,
+        key: str,
+        namespace: str,
+        hit: bool,
+        value: Any,
+        entry: CacheEntry | None,
+        match_type: MatchType,
+        similarity: float | None,
+        reason: str | None,
+        explanations: list[CandidateExplanation],
+        debug: bool,
+        context: Mapping[str, Any] | None,
+        context_hash: str | None,
+        invariant_hash: str | None,
+        threshold: float | None,
+        record_lookup: bool = True,
+    ) -> CacheResult:
+        latency = (time.perf_counter() - started) * 1000
+        if record_lookup:
+            if hit and entry is not None and match_type in {"exact", "semantic"}:
+                self.storage.record_hit(entry.id, match_type, latency)
+            elif match_type == "miss":
+                self.storage.record_miss(latency)
+        query_context = self._query_audit_context(context)
+        stored_context = entry.stored_context if entry is not None else None
+        stored_invariants = entry.stored_invariants if entry is not None else None
+        result = CacheResult(
+            hit,
+            value,
+            entry.id if entry is not None else None,
+            match_type,
+            similarity,
+            latency,
+            entry.created_at if entry is not None else None,
+            entry.metadata if entry is not None else {},
+            tuple(explanations) if debug else (),
+            reason,
+            query_context if debug or self.audit_lookups else None,
+            stored_context if debug or self.store_context else None,
+            stored_invariants if debug or self.store_context else None,
+            threshold,
+            self.min_similarity_gap if match_type == "semantic" else None,
+        )
+        if self.audit_lookups:
+            self.storage.record_audit(
+                namespace=namespace,
+                query_key=key,
+                match_type=match_type,
+                hit=hit,
+                entry_id=result.entry_id,
+                similarity=similarity,
+                reason=reason,
+                context_hash=context_hash,
+                invariant_hash=invariant_hash,
+                query_context=query_context,
+                stored_context=stored_context,
+                stored_invariants=stored_invariants,
+                candidates=[
+                    {
+                        "entry_id": item.entry_id,
+                        "key": item.key,
+                        "similarity": item.similarity,
+                        "accepted": item.accepted,
+                        "reason": item.reason,
+                    }
+                    for item in explanations
+                ],
+                max_rows=self.audit_max_rows,
+            )
+        return result
 
     @staticmethod
     def _metadata_matches(entry: CacheEntry, metadata_filter: Mapping[str, Any] | None) -> bool:
@@ -210,13 +367,50 @@ class Waggle:
             raise ValueError("top_k must be at least 1.")
         normalized = normalize_key(key)
         context_dict = dict(context) if context is not None else None
+        incomplete = self._incomplete_context_reason(context_dict)
+        if incomplete is not None:
+            return self._finish_get(
+                started=started,
+                key=key,
+                namespace=namespace,
+                hit=False,
+                value=None,
+                entry=None,
+                match_type="bypass",
+                similarity=None,
+                reason=incomplete,
+                explanations=[],
+                debug=debug,
+                context=context_dict,
+                context_hash=None,
+                invariant_hash=None,
+                threshold=threshold,
+                record_lookup=False,
+            )
         decision = self._policy_decision(key, namespace, context_dict, policy)
         if not decision.cacheable:
-            latency = (time.perf_counter() - started) * 1000
-            return CacheResult(False, None, None, "bypass", None, latency, reason=decision.reason)
+            return self._finish_get(
+                started=started,
+                key=key,
+                namespace=namespace,
+                hit=False,
+                value=None,
+                entry=None,
+                match_type="bypass",
+                similarity=None,
+                reason=decision.reason,
+                explanations=[],
+                debug=debug,
+                context=context_dict,
+                context_hash=None,
+                invariant_hash=None,
+                threshold=threshold,
+                record_lookup=False,
+            )
         fingerprint = self._context_hash(context)
         invariant_hash = invariant_fingerprint(decision.invariants, policy_version=decision.policy_version)
         explanations: list[CandidateExplanation] = []
+        active_threshold = self.similarity_threshold if threshold is None else threshold
 
         for entry in self.storage.exact_candidates(normalized, namespace):
             reason = self._validate(
@@ -230,18 +424,22 @@ class Waggle:
             )
             explanations.append(CandidateExplanation(entry.id, entry.key, 1.0, reason is None, reason or "accepted"))
             if reason is None:
-                latency = (time.perf_counter() - started) * 1000
-                self.storage.record_hit(entry.id, "exact", latency)
-                return CacheResult(
-                    True,
-                    entry.value,
-                    entry.id,
-                    "exact",
-                    1.0,
-                    latency,
-                    entry.created_at,
-                    entry.metadata,
-                    tuple(explanations) if debug else (),
+                return self._finish_get(
+                    started=started,
+                    key=key,
+                    namespace=namespace,
+                    hit=True,
+                    value=entry.value,
+                    entry=entry,
+                    match_type="exact",
+                    similarity=1.0,
+                    reason=None,
+                    explanations=explanations,
+                    debug=debug,
+                    context=context_dict,
+                    context_hash=fingerprint,
+                    invariant_hash=invariant_hash,
+                    threshold=active_threshold,
                 )
 
         if self._use_semantic(semantic):
@@ -249,12 +447,12 @@ class Waggle:
             vectors = embedding_provider.embed([key])
             if len(vectors) != 1:
                 raise ValueError("Embedding provider must return exactly one vector for one input.")
-            active_threshold = self.similarity_threshold if threshold is None else threshold
             requested_top_k = top_k or self.top_k
             total = self.storage.semantic_candidate_count(namespace, embedding_provider.model_id)
             limit = min(total, self.max_semantic_candidates)
             width = min(limit, max(requested_top_k * 4, 32))
             seen: set[str] = set()
+            passing: list[tuple[CacheEntry, float]] = []
             while width > 0:
                 if isinstance(self.index, HNSWVectorIndex):
                     approximate = self.index.search(vectors[0], namespace, embedding_provider.model_id, width)
@@ -301,26 +499,72 @@ class Waggle:
                         CandidateExplanation(entry.id, entry.key, similarity, reason is None, reason or "accepted")
                     )
                     if reason is None:
-                        latency = (time.perf_counter() - started) * 1000
-                        self.storage.record_hit(entry.id, "semantic", latency)
-                        return CacheResult(
-                            True,
-                            entry.value,
-                            entry.id,
-                            "semantic",
-                            similarity,
-                            latency,
-                            entry.created_at,
-                            entry.metadata,
-                            tuple(explanations) if debug else (),
-                        )
-                if not isinstance(self.index, HNSWVectorIndex) or width >= limit:
+                        passing.append((entry, similarity))
+                conflicted = self._value_conflict(passing, min_similarity_gap=self.min_similarity_gap) is not None
+                if not isinstance(self.index, HNSWVectorIndex) or width >= limit or conflicted:
                     break
                 width = min(limit, width * 2)
 
-        latency = (time.perf_counter() - started) * 1000
-        self.storage.record_miss(latency)
-        return CacheResult(False, None, None, "miss", None, latency, candidates=tuple(explanations) if debug else ())
+            if passing:
+                passing.sort(key=lambda item: item[1], reverse=True)
+                conflict = self._value_conflict(passing, min_similarity_gap=self.min_similarity_gap)
+                if conflict is None:
+                    winner, similarity = passing[0]
+                    return self._finish_get(
+                        started=started,
+                        key=key,
+                        namespace=namespace,
+                        hit=True,
+                        value=winner.value,
+                        entry=winner,
+                        match_type="semantic",
+                        similarity=similarity,
+                        reason=None,
+                        explanations=explanations,
+                        debug=debug,
+                        context=context_dict,
+                        context_hash=fingerprint,
+                        invariant_hash=invariant_hash,
+                        threshold=active_threshold,
+                    )
+                explanations = [
+                    replace(item, accepted=False, reason=conflict) if item.accepted else item for item in explanations
+                ]
+                return self._finish_get(
+                    started=started,
+                    key=key,
+                    namespace=namespace,
+                    hit=False,
+                    value=None,
+                    entry=None,
+                    match_type="miss",
+                    similarity=passing[0][1],
+                    reason=conflict,
+                    explanations=explanations,
+                    debug=debug,
+                    context=context_dict,
+                    context_hash=fingerprint,
+                    invariant_hash=invariant_hash,
+                    threshold=active_threshold,
+                )
+
+        return self._finish_get(
+            started=started,
+            key=key,
+            namespace=namespace,
+            hit=False,
+            value=None,
+            entry=None,
+            match_type="miss",
+            similarity=None,
+            reason=None,
+            explanations=explanations,
+            debug=debug,
+            context=context_dict,
+            context_hash=fingerprint,
+            invariant_hash=invariant_hash,
+            threshold=active_threshold,
+        )
 
     def set(
         self,
@@ -363,6 +607,9 @@ class Waggle:
             return []
         normalized_keys = [normalize_key(key) for key, _ in values]
         context_dict = dict(context) if context is not None else None
+        incomplete = self._incomplete_context_reason(context_dict)
+        if incomplete is not None:
+            raise IncompleteContextError(incomplete)
         decisions = [self._policy_decision(key, namespace, context_dict, policy) for key, _ in values]
         for (key, _), decision in zip(values, decisions, strict=True):
             if not decision.cacheable:
@@ -395,6 +642,7 @@ class Waggle:
         now = datetime.now(UTC)
         expires_at = now + timedelta(seconds=effective_ttl) if effective_ttl is not None else None
         fingerprint = self._context_hash(context)
+        stored_context, _ = self._stored_payloads(context_dict, decisions[0])
         entries = [
             CacheEntry(
                 id=str(uuid.uuid4()),
@@ -413,9 +661,11 @@ class Waggle:
                 provider=provider,
                 model=model,
                 schema_version=SCHEMA_VERSION,
+                stored_context=stored_context,
+                stored_invariants=self._stored_payloads(context_dict, decision)[1],
             )
-            for (key, value), normalized, vector, invariant_hash in zip(
-                values, normalized_keys, vectors, invariant_hashes, strict=True
+            for (key, value), normalized, vector, invariant_hash, decision in zip(
+                values, normalized_keys, vectors, invariant_hashes, decisions, strict=True
             )
         ]
         self.storage.insert_many(entries)
@@ -499,7 +749,7 @@ class Waggle:
         if result.match_type == "bypass":
             value = compute()
             if return_result:
-                return CacheResult(False, value, None, "bypass", None, result.latency_ms, reason=result.reason)
+                return replace(result, value=value)
             return value
         if result.hit:
             return result if return_result else cast(T, result.value)
@@ -509,7 +759,7 @@ class Waggle:
             if result.match_type == "bypass":
                 value = compute()
                 if return_result:
-                    return CacheResult(False, value, None, "bypass", None, result.latency_ms, reason=result.reason)
+                    return replace(result, value=value)
                 return value
             if result.hit:
                 return result if return_result else cast(T, result.value)
@@ -568,7 +818,7 @@ class Waggle:
             computed = compute()
             value = await computed if inspect.isawaitable(computed) else computed
             if return_result:
-                return CacheResult(False, value, None, "bypass", None, result.latency_ms, reason=result.reason)
+                return replace(result, value=value)
             return value
         if result.hit:
             return result if return_result else cast(T, result.value)
@@ -581,7 +831,7 @@ class Waggle:
                 computed = compute()
                 value = await computed if inspect.isawaitable(computed) else computed
                 if return_result:
-                    return CacheResult(False, value, None, "bypass", None, result.latency_ms, reason=result.reason)
+                    return replace(result, value=value)
                 return value
             if result.hit:
                 return result if return_result else cast(T, result.value)
@@ -643,6 +893,15 @@ class Waggle:
 
     def stats(self) -> dict[str, Any]:
         return self.storage.stats()
+
+    def entry(self, entry_id: str) -> CacheEntry | None:
+        return self.storage.get_entry(entry_id)
+
+    def audit(self, *, limit: int = 100) -> list[dict[str, Any]]:
+        return self.storage.list_audit(limit=limit)
+
+    def clear_audit(self) -> int:
+        return self.storage.clear_audit()
 
     def vacuum(self) -> int:
         return self.storage.vacuum()
