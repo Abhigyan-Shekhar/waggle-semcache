@@ -1,6 +1,6 @@
 # Schema migrations
 
-The current schema version is stored in `schema_metadata`. On open, Waggle creates missing tables and indexes idempotently. Version 2 adds per-namespace/model index generations used to detect stale ANN sidecars; version 3 adds policy-invariant fingerprints; version 4 adds logical entry sizes, eviction metrics, and short-lived cross-process leases. Existing rows receive a conservative logical-size estimate during automatic migration. A database with a newer version is rejected rather than guessed at.
+The current schema version is stored in `schema_metadata`. On open, Waggle creates missing tables and indexes idempotently. Version 2 adds per-namespace/model index generations used to detect stale ANN sidecars; version 3 adds policy-invariant fingerprints; version 4 adds logical entry sizes, eviction metrics, and short-lived cross-process leases; version 5 adds optional persisted context/invariant JSON and a lookup audit table. Existing rows receive a conservative logical-size estimate during automatic migration. A database with a newer version is rejected rather than guessed at.
 
 Future releases must add ordered, transactional migrations of the form `(from_version, to_version, function)`. A migration must:
 

@@ -31,4 +31,9 @@ def test_old_database_adds_generation_tracking_and_invariant_hash(tmp_path):
         columns = {row[1] for row in connection.execute("PRAGMA table_info(cache_entries)")}
     assert version == SCHEMA_VERSION
     assert "invariant_hash" in columns
+    assert "context_json" in columns
+    assert "invariant_json" in columns
+    with sqlite3.connect(path) as connection:
+        tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    assert "cache_audit" in tables
     assert Waggle(path, embedding_provider=DeterministicEmbeddings()).get("existing").value == "value"

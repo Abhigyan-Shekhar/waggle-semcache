@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Fail closed on incomplete context when `required_context_fields` or `strict_context` is configured.
+- Reject semantic hits when multiple above-threshold neighbors disagree, with optional `min_similarity_gap`.
+- Extend the default verifier with opposite polar tokens such as realized/unrealized and debit/credit.
+- Add `evaluate-context-schema` so labeled unsafe pairs can prove a context schema is incomplete, including suggested distinguishing fields.
+- Add `calibrate-threshold` to pick the lowest threshold whose labeled false-hit rate stays within a budget.
+- Optionally persist selected context/invariants and a lookup audit log for regulated debugging, with field redaction.
+
 ## 0.4.1 — 2026-08-22
 
 - Fix the Waggle logo on PyPI by using a commit-pinned public asset URL with explicit display dimensions.

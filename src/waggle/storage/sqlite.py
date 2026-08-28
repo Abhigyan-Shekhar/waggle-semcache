@@ -14,7 +14,7 @@ from ..exceptions import CacheCapacityError
 from ..models import CacheEntry
 from ..serialization import dumps, loads
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 _EXACT_ONLY_MODEL = "__waggle_exact_only__"
 
 SCHEMA = """
@@ -36,6 +36,8 @@ CREATE TABLE IF NOT EXISTS cache_entries (
     expires_at TEXT,
     context_hash TEXT,
     invariant_hash TEXT,
+    context_json TEXT,
+    invariant_json TEXT,
     metadata_json TEXT NOT NULL DEFAULT '{}',
     hit_count INTEGER NOT NULL DEFAULT 0,
     last_accessed_at TEXT,
@@ -81,6 +83,24 @@ CREATE TABLE IF NOT EXISTS cache_leases (
     expires_at REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_cache_leases_expiry ON cache_leases(expires_at);
+CREATE TABLE IF NOT EXISTS cache_audit (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    created_at TEXT NOT NULL,
+    namespace TEXT NOT NULL,
+    query_key TEXT NOT NULL,
+    match_type TEXT NOT NULL,
+    hit INTEGER NOT NULL,
+    entry_id TEXT,
+    similarity REAL,
+    reason TEXT,
+    context_hash TEXT,
+    invariant_hash TEXT,
+    query_context_json TEXT,
+    stored_context_json TEXT,
+    stored_invariants_json TEXT,
+    candidate_summary_json TEXT NOT NULL DEFAULT '[]'
+);
+CREATE INDEX IF NOT EXISTS idx_cache_audit_created ON cache_audit(created_at);
 """
 
 
@@ -121,45 +141,87 @@ class SQLiteStorage:
         self.max_size_bytes = max_size_bytes
         self.eviction = eviction
         self._write_lock = threading.RLock()
-        with self.connect() as connection:
-            connection.executescript(SCHEMA)
-            row = connection.execute("SELECT value FROM schema_metadata WHERE key='schema_version'").fetchone()
-            if row is not None and int(row[0]) > SCHEMA_VERSION:
-                raise RuntimeError(f"Database schema {row[0]} is newer than supported schema {SCHEMA_VERSION}.")
-            columns = {column[1] for column in connection.execute("PRAGMA table_info(cache_entries)")}
-            if "invariant_hash" not in columns:
-                connection.execute("ALTER TABLE cache_entries ADD COLUMN invariant_hash TEXT")
-            if "entry_size_bytes" not in columns:
-                connection.execute(
-                    "ALTER TABLE cache_entries ADD COLUMN entry_size_bytes INTEGER NOT NULL DEFAULT 0"
-                )
-                connection.execute(
-                    """UPDATE cache_entries SET entry_size_bytes =
-                       length(CAST(id AS BLOB)) + length(CAST(key AS BLOB)) +
-                       length(CAST(normalized_key AS BLOB)) + length(CAST(value_json AS BLOB)) +
-                       length(embedding) * 2 + length(CAST(embedding_model AS BLOB)) * 2 +
-                       length(CAST(namespace AS BLOB)) * 2 + length(CAST(metadata_json AS BLOB)) + 64"""
-                )
-            metric_columns = {column[1] for column in connection.execute("PRAGMA table_info(cache_metrics)")}
-            if "evictions" not in metric_columns:
-                connection.execute("ALTER TABLE cache_metrics ADD COLUMN evictions INTEGER NOT NULL DEFAULT 0")
-            connection.execute(
-                "INSERT OR REPLACE INTO schema_metadata(key, value) VALUES ('schema_version', ?)",
-                (str(SCHEMA_VERSION),),
-            )
+        last_error: sqlite3.OperationalError | None = None
+        for _attempt in range(40):
+            try:
+                with self.connect() as connection:
+                    connection.executescript(SCHEMA)
+                    row = connection.execute("SELECT value FROM schema_metadata WHERE key='schema_version'").fetchone()
+                    if row is not None and int(row[0]) > SCHEMA_VERSION:
+                        raise RuntimeError(
+                            f"Database schema {row[0]} is newer than supported schema {SCHEMA_VERSION}."
+                        )
+                    columns = {column[1] for column in connection.execute("PRAGMA table_info(cache_entries)")}
+                    if "invariant_hash" not in columns:
+                        connection.execute("ALTER TABLE cache_entries ADD COLUMN invariant_hash TEXT")
+                    if "entry_size_bytes" not in columns:
+                        connection.execute(
+                            "ALTER TABLE cache_entries ADD COLUMN entry_size_bytes INTEGER NOT NULL DEFAULT 0"
+                        )
+                        connection.execute(
+                            """UPDATE cache_entries SET entry_size_bytes =
+                               length(CAST(id AS BLOB)) + length(CAST(key AS BLOB)) +
+                               length(CAST(normalized_key AS BLOB)) + length(CAST(value_json AS BLOB)) +
+                               length(embedding) * 2 + length(CAST(embedding_model AS BLOB)) * 2 +
+                               length(CAST(namespace AS BLOB)) * 2 + length(CAST(metadata_json AS BLOB)) + 64"""
+                        )
+                    if "context_json" not in columns:
+                        connection.execute("ALTER TABLE cache_entries ADD COLUMN context_json TEXT")
+                    if "invariant_json" not in columns:
+                        connection.execute("ALTER TABLE cache_entries ADD COLUMN invariant_json TEXT")
+                    metric_columns = {column[1] for column in connection.execute("PRAGMA table_info(cache_metrics)")}
+                    if "evictions" not in metric_columns:
+                        connection.execute("ALTER TABLE cache_metrics ADD COLUMN evictions INTEGER NOT NULL DEFAULT 0")
+                    connection.execute(
+                        "INSERT OR REPLACE INTO schema_metadata(key, value) VALUES ('schema_version', ?)",
+                        (str(SCHEMA_VERSION),),
+                    )
+                last_error = None
+                break
+            except sqlite3.OperationalError as exc:
+                last_error = exc
+                if "locked" not in str(exc).lower():
+                    raise
+                time.sleep(0.05)
+        if last_error is not None:
+            raise last_error
 
     @contextmanager
     def connect(self) -> Iterator[sqlite3.Connection]:
-        connection = sqlite3.connect(self.path, timeout=30, isolation_level=None)
-        connection.row_factory = sqlite3.Row
-        connection.execute("PRAGMA busy_timeout=30000")
-        connection.execute("PRAGMA journal_mode=WAL")
-        connection.execute("PRAGMA synchronous=NORMAL")
-        connection.execute("PRAGMA foreign_keys=ON")
+        connection: sqlite3.Connection | None = None
+        last_error: sqlite3.OperationalError | None = None
+        for _attempt in range(40):
+            try:
+                connection = sqlite3.connect(self.path, timeout=30, isolation_level=None)
+                connection.row_factory = sqlite3.Row
+                connection.execute("PRAGMA busy_timeout=30000")
+                connection.execute("PRAGMA journal_mode=WAL")
+                connection.execute("PRAGMA synchronous=NORMAL")
+                connection.execute("PRAGMA foreign_keys=ON")
+                last_error = None
+                break
+            except sqlite3.OperationalError as exc:
+                last_error = exc
+                if connection is not None:
+                    connection.close()
+                    connection = None
+                if "locked" not in str(exc).lower():
+                    raise
+                time.sleep(0.05)
+        if connection is None:
+            raise last_error if last_error is not None else sqlite3.OperationalError("database is locked")
         try:
             yield connection
         finally:
             connection.close()
+
+    @staticmethod
+    def _row_loaded(row: sqlite3.Row, column: str) -> Any | None:
+        try:
+            raw = row[column]
+        except (IndexError, KeyError):
+            return None
+        return loads(raw) if raw else None
 
     @staticmethod
     def _entry(row: sqlite3.Row) -> CacheEntry:
@@ -185,6 +247,8 @@ class SQLiteStorage:
             provider=row["provider"],
             model=row["model"],
             schema_version=row["entry_schema_version"],
+            stored_context=SQLiteStorage._row_loaded(row, "context_json"),
+            stored_invariants=SQLiteStorage._row_loaded(row, "invariant_json"),
         )
 
     def insert(self, entry: CacheEntry) -> None:
@@ -218,6 +282,8 @@ class SQLiteStorage:
             entry.expires_at.isoformat() if entry.expires_at else None,
             entry.context_hash,
             entry.invariant_hash,
+            dumps(entry.stored_context) if entry.stored_context is not None else None,
+            dumps(entry.stored_invariants) if entry.stored_invariants is not None else None,
             dumps(entry.metadata),
             entry.hit_count,
             entry.last_accessed_at.isoformat() if entry.last_accessed_at else None,
@@ -338,10 +404,10 @@ class SQLiteStorage:
                 """INSERT INTO cache_entries (
                        id, key, normalized_key, value_json, embedding, embedding_dim,
                        embedding_model, namespace, created_at, updated_at, expires_at,
-                       context_hash, invariant_hash, metadata_json, hit_count,
+                       context_hash, invariant_hash, context_json, invariant_json, metadata_json, hit_count,
                        last_accessed_at, invalidated, provider, model, entry_schema_version,
                        entry_size_bytes
-                   ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                   ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 entry_values,
             )
             if vector_values:
@@ -580,6 +646,7 @@ class SQLiteStorage:
                 (_now().isoformat(),),
             ).fetchone()
             metrics = connection.execute("SELECT * FROM cache_metrics WHERE id=1").fetchone()
+            audit_entries = connection.execute("SELECT COUNT(*) FROM cache_audit").fetchone()[0]
         lookups = metrics["lookup_count"]
         hits = metrics["exact_hits"] + metrics["semantic_hits"]
         return {
@@ -597,7 +664,103 @@ class SQLiteStorage:
             "eviction": self.eviction if self.max_entries is not None or self.max_size_bytes is not None else None,
             "evictions": metrics["evictions"],
             "estimated_calls_avoided": hits,
+            "audit_entries": audit_entries,
         }
+
+    def get_entry(self, entry_id: str) -> CacheEntry | None:
+        with self.connect() as connection:
+            row = connection.execute("SELECT * FROM cache_entries WHERE id=?", (entry_id,)).fetchone()
+        return self._entry(row) if row is not None else None
+
+    def record_audit(
+        self,
+        *,
+        namespace: str,
+        query_key: str,
+        match_type: str,
+        hit: bool,
+        entry_id: str | None,
+        similarity: float | None,
+        reason: str | None,
+        context_hash: str | None,
+        invariant_hash: str | None,
+        query_context: Mapping[str, Any] | None,
+        stored_context: Mapping[str, Any] | None,
+        stored_invariants: Mapping[str, Any] | None,
+        candidates: list[dict[str, Any]],
+        max_rows: int | None,
+    ) -> None:
+        with self._write_lock, self.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            connection.execute(
+                """INSERT INTO cache_audit (
+                       created_at, namespace, query_key, match_type, hit, entry_id, similarity, reason,
+                       context_hash, invariant_hash, query_context_json, stored_context_json,
+                       stored_invariants_json, candidate_summary_json
+                   ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (
+                    _now().isoformat(),
+                    namespace,
+                    query_key,
+                    match_type,
+                    int(hit),
+                    entry_id,
+                    similarity,
+                    reason,
+                    context_hash,
+                    invariant_hash,
+                    dumps(dict(query_context)) if query_context is not None else None,
+                    dumps(dict(stored_context)) if stored_context is not None else None,
+                    dumps(dict(stored_invariants)) if stored_invariants is not None else None,
+                    dumps(candidates),
+                ),
+            )
+            if max_rows is not None:
+                if max_rows < 1:
+                    raise ValueError("audit_max_rows must be at least 1 or None.")
+                overflow = connection.execute("SELECT COUNT(*) FROM cache_audit").fetchone()[0] - max_rows
+                if overflow > 0:
+                    connection.execute(
+                        "DELETE FROM cache_audit WHERE id IN (SELECT id FROM cache_audit ORDER BY id ASC LIMIT ?)",
+                        (overflow,),
+                    )
+            connection.commit()
+
+    def list_audit(self, *, limit: int = 100) -> list[dict[str, Any]]:
+        if limit < 1:
+            raise ValueError("limit must be at least 1.")
+        with self.connect() as connection:
+            rows = connection.execute(
+                """SELECT created_at, namespace, query_key, match_type, hit, entry_id, similarity, reason,
+                          context_hash, invariant_hash, query_context_json, stored_context_json,
+                          stored_invariants_json, candidate_summary_json
+                   FROM cache_audit ORDER BY id DESC LIMIT ?""",
+                (limit,),
+            ).fetchall()
+        return [
+            {
+                "created_at": row["created_at"],
+                "namespace": row["namespace"],
+                "query_key": row["query_key"],
+                "match_type": row["match_type"],
+                "hit": bool(row["hit"]),
+                "entry_id": row["entry_id"],
+                "similarity": row["similarity"],
+                "reason": row["reason"],
+                "context_hash": row["context_hash"],
+                "invariant_hash": row["invariant_hash"],
+                "query_context": loads(row["query_context_json"]) if row["query_context_json"] else None,
+                "stored_context": loads(row["stored_context_json"]) if row["stored_context_json"] else None,
+                "stored_invariants": loads(row["stored_invariants_json"]) if row["stored_invariants_json"] else None,
+                "candidates": loads(row["candidate_summary_json"]),
+            }
+            for row in rows
+        ]
+
+    def clear_audit(self) -> int:
+        with self._write_lock, self.connect() as connection:
+            cursor = connection.execute("DELETE FROM cache_audit")
+            return cursor.rowcount
 
     def vacuum(self) -> int:
         """Reclaim free SQLite pages and return the resulting database file size."""

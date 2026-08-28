@@ -64,12 +64,12 @@ def test_cross_process_singleflight_runs_one_computation(tmp_path):
 
 def test_expired_lease_can_be_taken_over(tmp_path):
     cache = Waggle(tmp_path / "lease.db")
-    assert cache.storage.try_acquire_lease("key", "owner-a", 0.03)
-    assert not cache.storage.try_acquire_lease("key", "owner-b", 0.03)
+    assert cache.storage.try_acquire_lease("key", "owner-a", 0.2)
+    assert not cache.storage.try_acquire_lease("key", "owner-b", 0.2)
 
-    time.sleep(0.05)
+    time.sleep(0.25)
 
-    assert cache.storage.try_acquire_lease("key", "owner-b", 0.03)
+    assert cache.storage.try_acquire_lease("key", "owner-b", 0.2)
     cache.storage.release_lease("key", "owner-b")
 
 

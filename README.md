@@ -93,8 +93,29 @@ Nearest does not mean reusable. Waggle first tries a normalized exact lookup, th
 2. similarity threshold;
 3. unexpired and not invalidated;
 4. matching context fingerprint;
-5. matching metadata filter; and
-6. the optional verifier.
+5. matching metadata filter;
+6. the optional verifier, including opposite polar tokens such as realized/unrealized; and
+7. no conflicting neighbor: if two above-threshold candidates stored different values, the lookup is a miss (`ambiguous candidates`).
+
+Those gates are still not a proof that the cached answer is true for a banking workflow. Declare the fields that *must* be identical, fail closed when they are missing, and measure the schema against labeled unsafe pairs:
+
+```python
+cache = Waggle(
+    "./cache.db",
+    embedding_provider=LocalEmbeddingProvider(),
+    context_fields=("book", "as_of_date", "accounting_standard", "recognition"),
+    strict_context=True,
+    min_similarity_gap=0.05,
+)
+```
+
+`strict_context=True` requires every `context_fields` key on both reads and writes. Writes raise `IncompleteContextError`; reads bypass the cache with `match_type="bypass"` rather than guessing. `evaluate-context-schema` reports labeled *non-reusable* pairs whose fingerprints still collide, names omitted distinguishing fields, and flags pairs whose labeled context is identical (those cannot be saved by schema—use policy or the verifier):
+
+```bash
+waggle evaluate-context-schema benchmarks/contrastive_pairs.json --context-fields book recognition
+```
+
+Completeness on a labeled set is not completeness of the universe. Re-run the evaluator when you add products, books, or recognition events. Application policy still owns tenant, ledger, and version invariants.
 
 ```python
 result = cache.get(
@@ -105,12 +126,26 @@ result = cache.get(
     debug=True,
 )
 
-print(result.hit, result.match_type, result.similarity)
+print(result.hit, result.match_type, result.similarity, result.reason)
+print(result.query_context, result.stored_context)
 for candidate in result.candidates:
     print(candidate.similarity, candidate.accepted, candidate.reason)
 ```
 
-Context is canonicalized and SHA-256 fingerprinted; raw context is not stored. Configure `context_fields` or `ignore_context_fields` on `Waggle` to define compatibility. A missing context and a supplied context are intentionally different.
+Context is canonicalized and SHA-256 fingerprinted. Raw context is **not** stored unless you opt in. Configure `context_fields` or `ignore_context_fields` on `Waggle` to define compatibility. A missing context and a supplied context are intentionally different.
+
+For regulated debugging, persist the selected payload and every lookup decision:
+
+```python
+cache = Waggle(
+    "./cache.db",
+    store_context=True,
+    audit_lookups=True,
+    audit_redact_fields=("api_key", "customer_ssn"),
+)
+```
+
+`store_context` writes the hashed fields (redacted keys become `"***"`) onto the cache row. `audit_lookups` appends query-time context, hashes, match type, and candidate reasons to `cache_audit`. Inspect with `waggle entry <id>`, `waggle audit`, or `result.query_context` / `result.stored_context` when `debug=True`. Fingerprints remain the reuse boundary; the JSON is the explanation trail.
 
 ### Application cache policies
 
@@ -304,6 +339,11 @@ An embedding computation cache maps an exact text to its previous vector. A sema
 waggle -d ./cache.db stats
 waggle -d ./cache.db namespaces
 waggle -d ./cache.db inspect "How does binary search work?" --namespace docs
+waggle -d ./cache.db inspect "Fair value of the swap" --context '{"book":"trading","period":"2026-Q1"}'
+waggle -d ./cache.db entry <entry-id>
+waggle -d ./cache.db audit --limit 50
+waggle -d ./cache.db evaluate-context-schema benchmarks/contrastive_pairs.json --context-fields book recognition
+waggle -d ./cache.db calibrate-threshold benchmarks/contrastive_pairs.json --max-false-hit-rate 0
 waggle -d ./cache.db clear --namespace support
 waggle -d ./cache.db clear-expired
 waggle -d ./cache.db vacuum
@@ -316,7 +356,7 @@ waggle -d ./cache.db evaluate-policies benchmarks/policy_cases.json --thresholds
 
 ## Storage, privacy, and recovery
 
-The configured SQLite file contains keys, JSON values, metadata, fingerprints, timestamps, and float32 vectors. WAL mode supports concurrent readers and safe transactions. No data or telemetry leaves the machine, and secrets should be represented by fingerprints or version identifiers—not stored as metadata.
+The configured SQLite file contains keys, JSON values, metadata, fingerprints, timestamps, and float32 vectors. When `store_context` or `audit_lookups` is enabled it also contains the selected context/invariant JSON and lookup audit rows. WAL mode supports concurrent readers and safe transactions. No data or telemetry leaves the machine, and secrets should be listed in `audit_redact_fields` or represented by fingerprints—not stored as metadata.
 
 SQLite is the source of truth. The dependency-free cosine index is rebuilt from stored vectors and can later be replaced behind the same boundary by an approximate index. `doctor` runs database integrity and vector compatibility checks.
 
@@ -329,7 +369,13 @@ python benchmarks/thresholds.py benchmarks/paraphrases.json
 
 The scripts report measurements from the current machine. This README intentionally contains no invented performance numbers. See [benchmark methodology](docs/benchmarks.md), [threshold and exact-index calibration](benchmarks/results-2026-08-09.md), [transactional batching with persistent HNSW](benchmarks/results-2026-08-21-ann.md), and the [multi-domain cache-policy evaluation](benchmarks/results-2026-08-21-policy.md).
 
-The default threshold is `0.85`, not a universal optimum. The generic verifier is intentionally too small to encode domain correctness. Run `evaluate-policies` on your own workload and put cacheability rules, tenant boundaries, versions, languages, operations, and other business constraints in application policy or structured invariants.
+The default threshold is `0.85`, not a universal optimum. Calibrate it against labeled unsafe pairs and a false-hit budget:
+
+```bash
+waggle calibrate-threshold benchmarks/contrastive_pairs.json --max-false-hit-rate 0 --thresholds 0.80 0.85 0.90 0.95
+```
+
+That recommendation is only valid for the labeled distribution and embedding provider you measured. Raise `min_similarity_gap` (for example `0.05`) so a candidate is reused only when it is clearly closer than the next neighbor. The generic verifier is intentionally too small to encode domain correctness, but it rejects opposite polar tokens that embeddings often collapse. Run `evaluate-policies` and `evaluate-context-schema` on your own workload and put cacheability rules, tenant boundaries, versions, languages, operations, and other business constraints in application policy or structured invariants.
 
 ## Development
 

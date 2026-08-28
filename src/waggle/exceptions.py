@@ -12,3 +12,7 @@ class CacheCapacityError(WaggleError):
 
 class MissingEmbeddingProviderError(WaggleError, RuntimeError):
     """Raised when semantic matching is requested without an embedding provider."""
+
+
+class IncompleteContextError(WaggleError, ValueError):
+    """Raised when a write is missing required context fields."""

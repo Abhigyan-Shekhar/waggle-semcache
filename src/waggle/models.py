@@ -28,6 +28,8 @@ class CacheEntry:
     model: str | None = None
     schema_version: int = 1
     invariant_hash: str | None = None
+    stored_context: dict[str, Any] | None = None
+    stored_invariants: dict[str, Any] | None = None
 
     @property
     def expired(self) -> bool:
@@ -55,3 +57,8 @@ class CacheResult:
     metadata: dict[str, Any] = field(default_factory=dict)
     candidates: tuple[CandidateExplanation, ...] = ()
     reason: str | None = None
+    query_context: dict[str, Any] | None = None
+    stored_context: dict[str, Any] | None = None
+    stored_invariants: dict[str, Any] | None = None
+    threshold: float | None = None
+    min_similarity_gap: float | None = None
